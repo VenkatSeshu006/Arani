@@ -6,8 +6,6 @@ tags:
 - nodejs
 - debugging
 - openclaw-compat
-usage_count: 75
-last_used_at: '2026-12-21T13:42:43.242615+05:30'
 ---
 # Node Inspect Debugger
 

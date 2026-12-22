@@ -6,8 +6,6 @@ tags:
 - python
 - debugging
 - openclaw-compat
-usage_count: 246
-last_used_at: '2026-12-15T16:29:07.850470+05:30'
 ---
 
 # Python Debugpy

@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 import re
 import shutil
+import sqlite3
+from contextlib import closing
 
 import yaml
 
@@ -331,27 +333,21 @@ class SkillManager:
         return {"discarded": True, "draft_id": clean_id}
 
     def record_usage(self, name: str) -> None:
-        """Increment usage metadata lightly for a procedural playbook."""
+        """Keep local usage out of versioned skill instructions."""
         try:
             slug = self.slugify(name)
-            skill_file = self.loader._safe_skill_path(slug) / "SKILL.md"
-            if not skill_file.is_file():
+            if not (self.loader._safe_skill_path(slug) / "SKILL.md").is_file():
                 return
-            raw = skill_file.read_text(encoding="utf-8")
-            if not raw.startswith("---"):
-                return
-            parts = raw.split("---", 2)
-            if len(parts) != 3:
-                return
-            meta = yaml.safe_load(parts[1]) or {}
-            if not isinstance(meta, dict):
-                return
-            meta["usage_count"] = int(meta.get("usage_count", 0) or 0) + 1
-            meta["last_used_at"] = datetime.now().astimezone().isoformat()
-            new_front = yaml.safe_dump(meta, sort_keys=False).strip()
-            skill_file.write_text(f"---\n{new_front}\n---\n{parts[2].lstrip()}", encoding="utf-8")
-        except Exception:
-            pass
+            db = self.loader.library_path.parent / ".usage.sqlite3"
+            with closing(sqlite3.connect(db, timeout=0.25)) as conn, conn:
+                conn.execute("CREATE TABLE IF NOT EXISTS usage (name TEXT PRIMARY KEY, uses INTEGER, last_used_at TEXT)")
+                conn.execute(
+                    "INSERT INTO usage VALUES (?, 1, ?) ON CONFLICT(name) DO UPDATE SET "
+                    "uses=uses+1, last_used_at=excluded.last_used_at",
+                    (slug, datetime.now(timezone.utc).isoformat()),
+                )
+        except (OSError, ValueError, sqlite3.Error):
+            return
 
     def promote_session_to_skill(
         self,

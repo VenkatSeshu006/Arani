@@ -12,6 +12,20 @@ Ask “What can you do for me?” for examples based on the registered tools, or
 
 The preview shows the task route. General questions, reminders and other built-in shortcuts may be answered before the task runtime runs. Small models get one matching guide. A guide does not enable tools, connect accounts or grant permissions.
 
+## Optional integrations on Windows
+
+A fresh clone includes the adapters. To install their separate runtimes, use Git, uv and Node.js 24 with npm. From the repository root, run the following command with just the integrations you want.
+
+~~~powershell
+uv sync --locked
+uv run --locked python tools/setup_integrations.py Scout astryx-cli bla-agents open-higgsfield
+uv run --locked python arani.py doctor
+~~~
+
+The command downloads third-party code. Scout and OpenHiggsfield use pinned Git revisions. Scout installs its own Python dependencies. OpenHiggsfield resolves npm dependencies on first setup because its upstream checkout has no npm lockfile. Astryx and BLA use pinned CLI versions. Setup leaves npm lifecycle scripts disabled. The Studio catalog works locally. A running Studio web server and paid generation are separate capabilities.
+
+Network access and MCP start disabled. To enable online tools, change the existing `security.allow_network` setting in your local `config.yaml` to `true`. Review each enabled server before separately enabling `mcp.enabled`. Keep personal credentials in ignored local environment files. Reauthorize accounts as needed. Never commit your local configuration changes, memory or tokens.
+
 ## Scout profile lookups
 
 In terminal chat, try “Show me the GitHub profile for @octocat”, “Look up @octocat on GitHub” or a supported profile URL. Arani uses the registered Scout plugin directly for one public profile. Repository links and general searches keep their normal routes.

@@ -6,8 +6,6 @@ tags:
 - weather
 - forecast
 - openclaw-compat
-usage_count: 4
-last_used_at: '2026-12-14T13:25:50.934933+05:30'
 ---
 # Weather
 

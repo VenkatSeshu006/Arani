@@ -5,8 +5,6 @@ tags:
 - llm
 - cli
 - openclaw-compat
-usage_count: 1
-last_used_at: '2026-12-03T22:37:40.460679+05:30'
 ---
 
 # Gemini

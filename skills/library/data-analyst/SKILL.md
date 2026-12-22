@@ -11,8 +11,6 @@ tags:
 - datasets
 - statistics
 - forecast
-usage_count: 1
-last_used_at: '2026-12-19T01:16:27.841172+05:30'
 ---
 # Data Analyst
 

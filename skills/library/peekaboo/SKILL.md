@@ -6,8 +6,6 @@ tags:
 - ui-automation
 - screenshot
 - openclaw-compat
-usage_count: 3
-last_used_at: '2026-12-07T11:43:32.936439+05:30'
 ---
 
 # Peekaboo

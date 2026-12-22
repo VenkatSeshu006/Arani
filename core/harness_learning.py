@@ -510,7 +510,7 @@ class ExperienceReflector:
         calls = [c for c in result.get("tool_calls") or [] if isinstance(c, dict)]
         repairs = {
             "slide_plan": ("PowerPoint slides",
-                           "Plain lines only. Cover: Topic | Goal. Then: Action | Reason | Example. Count cover as one slide."),
+                           "Omit table headers. Cover: Topic | Goal. Then: Action | Reason | Example. Count the cover."),
             "python_draft": ("Python function drafts rejected before pytest",
                              "Provide a complete function and direct assertion tests. Avoid imports and markdown instructions."),
             "run_pytest": ("Python tests failed during implementation",

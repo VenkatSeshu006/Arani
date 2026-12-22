@@ -20,8 +20,6 @@ tags:
 argument-hint: '[lite|full|ultra|off]'
 license: MIT
 source: https://github.com/DietrichGebert/ponytail
-usage_count: 167
-last_used_at: '2026-12-21T13:42:46.103522+05:30'
 ---
 # Ponytail
 

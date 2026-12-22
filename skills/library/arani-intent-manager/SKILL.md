@@ -13,8 +13,6 @@ tags:
 - deep-agent
 - memory
 - rag
-usage_count: 3
-last_used_at: '2026-12-21T13:42:45.579691+05:30'
 ---
 # Arani Intent Manager (Default Orchestration Skill)
 

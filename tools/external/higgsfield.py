@@ -97,7 +97,7 @@ def studio_catalog(model: str = "", prompt: str = "", settings: dict | None = No
     studio = root / "integrations/open-higgsfield"
     node = shutil.which("node")
     if not node or not (studio / "node_modules/typescript").is_dir():
-        raise RuntimeError("OpenHiggsfield needs Node.js and npm ci in integrations/open-higgsfield")
+        raise RuntimeError("OpenHiggsfield needs Node.js and npm. Run uv run --locked python tools/setup_integrations.py open-higgsfield")
     if prompt and not model:
         raise ValueError("Specify a Studio model ID for preview")
     data = {"model": model, "settings": settings or {}, "media": media or {},

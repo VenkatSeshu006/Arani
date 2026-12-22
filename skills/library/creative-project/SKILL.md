@@ -5,8 +5,6 @@ tags:
 - creative
 - project
 - openclaw-compat
-usage_count: 109
-last_used_at: '2026-12-15T16:28:45.289308+05:30'
 ---
 # Creative Project
 

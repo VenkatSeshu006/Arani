@@ -6,8 +6,6 @@ tags:
 - google
 - workspace
 - openclaw-compat
-usage_count: 46
-last_used_at: '2026-12-15T16:28:45.055248+05:30'
 ---
 
 # Gog

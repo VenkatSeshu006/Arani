@@ -5,8 +5,6 @@ tags:
 - email
 - cli
 - openclaw-compat
-usage_count: 1
-last_used_at: '2026-12-15T13:17:52.045580+05:30'
 ---
 
 # Himalaya

@@ -6,8 +6,6 @@ tags:
 - analytics
 - llm
 - openclaw-compat
-usage_count: 2
-last_used_at: '2026-12-07T10:37:43.592909+05:30'
 ---
 
 # Model Usage

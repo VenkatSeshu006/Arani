@@ -10,8 +10,6 @@ tags:
 - react
 - stylex
 - astryx
-usage_count: 4
-last_used_at: '2026-12-07T22:12:01.533238+05:30'
 ---
 # Astryx
 

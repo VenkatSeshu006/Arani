@@ -9,8 +9,6 @@ tags:
 - ci-cd
 - cloud
 - infrastructure
-usage_count: 1
-last_used_at: '2026-12-19T01:16:27.843731+05:30'
 ---
 # DevOps Engineer
 

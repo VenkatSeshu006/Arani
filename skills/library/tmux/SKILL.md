@@ -6,8 +6,6 @@ tags:
 - terminal
 - tmux
 - openclaw-compat
-usage_count: 5
-last_used_at: '2026-12-02T23:26:35.415895+05:30'
 ---
 # Tmux
 

@@ -6,8 +6,6 @@ tags:
 - prototyping
 - research
 - openclaw-compat
-usage_count: 3
-last_used_at: '2026-12-01T19:38:16.549157+05:30'
 ---
 # Spike
 

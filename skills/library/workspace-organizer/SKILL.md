@@ -8,8 +8,6 @@ tags:
 - rename
 - folders
 - directory
-usage_count: 25
-last_used_at: '2026-12-21T13:42:43.261903+05:30'
 ---
 # Workspace Organizer
 

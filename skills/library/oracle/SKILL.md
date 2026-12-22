@@ -6,8 +6,6 @@ tags:
 - reasoning
 - analysis
 - openclaw-compat
-usage_count: 9
-last_used_at: '2026-12-07T18:20:05.630939+05:30'
 ---
 
 # Oracle

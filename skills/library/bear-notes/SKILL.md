@@ -6,8 +6,6 @@ tags:
 - notes
 - macos
 - openclaw-compat
-usage_count: 5
-last_used_at: '2026-12-07T18:48:00.542479+05:30'
 ---
 # Bear Notes
 

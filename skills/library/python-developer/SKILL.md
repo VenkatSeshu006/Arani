@@ -8,8 +8,6 @@ tags:
 - debugging
 - testing
 - refactoring
-usage_count: 534
-last_used_at: '2026-12-21T13:46:58.067344+05:30'
 ---
 # Python Developer
 

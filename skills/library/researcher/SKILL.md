@@ -8,8 +8,6 @@ tags:
 - investigation
 - documentation
 - comparison
-usage_count: 24
-last_used_at: '2026-12-07T19:15:55.696846+05:30'
 ---
 
 # Researcher

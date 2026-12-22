@@ -57,3 +57,7 @@ data/forge_plugins.json
 *.pem
 *.key
 .venv/
+
+/skills/.usage.sqlite3*
+/skills/.archive/
+/skills/.drafts/
