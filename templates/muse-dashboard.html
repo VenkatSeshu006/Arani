@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>[Tracker / Dashboard Title]</title>
+  <style>
+    :root { --paper: #f3f2ec; --card: #ffffff; --ink: #1d211a; --muted: #5d6457; --line: #e6e5dc; --blue: #2f55e6; --calm: #e1ebd0; --warn: #f8e27a; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    .shell { max-width: 1120px; margin: 0 auto; padding: 32px 24px 56px; }
+    h1 { font-size: clamp(32px, 5vw, 52px); letter-spacing: -0.04em; margin: 6px 0 10px; }
+    .sub { color: var(--muted); margin: 0 0 22px; }
+    .banner { background: var(--calm); border-radius: 24px; padding: 18px 22px; font-weight: 600; margin-bottom: 22px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 26px; padding: 22px; }
+    .card h2 { margin: 0 0 12px; font-size: 19px; }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+    .pill { padding: 4px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 600; background: var(--warn); }
+    .pill.ok { background: var(--calm); }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <p style="margin:0;color:var(--muted);font-weight:600;font-size:14px;">[DATE · CATEGORY]</p>
+    <h1>[Dashboard Title]</h1>
+    <p class="sub">[One-line summary of what this board tracks.]</p>
+    <div class="banner">[Status headline — e.g. All clear or 2 items need attention]</div>
+    <section class="grid">
+      <article class="card">
+        <h2>[Group 1]</h2>
+        <div class="row"><span>[Item A]</span><span class="pill">Needs action</span></div>
+        <div class="row"><span>[Item B]</span><span class="pill ok">On track</span></div>
+      </article>
+      <article class="card">
+        <h2>[Group 2]</h2>
+        <div class="row"><span>[Item C]</span><span class="pill ok">Done</span></div>
+      </article>
+    </section>
+  </main>
+</body>
+</html>

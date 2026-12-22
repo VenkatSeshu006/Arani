@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "description": "Bundled Arani plugins. Installed manifests are merged at runtime.",
+  "plugins": [
+    {
+      "id": "astryx",
+      "name": "Astryx",
+      "description": "Search design components, templates and tokens with the Astryx CLI.",
+      "kind": "integration",
+      "manifest": "astryx/arani.plugin.json"
+    },
+    {
+      "id": "bla-agents",
+      "name": "BLA Agents",
+      "description": "Audit workspace builds and inspect release artifacts.",
+      "kind": "integration",
+      "manifest": "bla-agents/arani.plugin.json"
+    },
+    {
+      "id": "cloudflare",
+      "name": "Cloudflare",
+      "description": "Local guides and skills for Cloudflare Workers, storage and AI.",
+      "kind": "skills",
+      "manifest": "cloudflare/plugin.json"
+    },
+    {
+      "id": "open-higgsfield",
+      "name": "OpenHiggsfield",
+      "description": "Browse Studio models, preview requests and submit image or video jobs.",
+      "kind": "integration",
+      "manifest": "open-higgsfield/arani.plugin.json"
+    },
+    {
+      "id": "scout",
+      "name": "Scout",
+      "description": "Read supported public profiles when network access is enabled.",
+      "kind": "integration",
+      "manifest": "scout/arani.plugin.json"
+    },
+    {
+      "id": "trufflehog",
+      "name": "TruffleHog",
+      "description": "Check workspace files for exposed credentials with redacted results.",
+      "kind": "integration",
+      "manifest": "trufflehog/arani.plugin.json"
+    }
+  ]
+}

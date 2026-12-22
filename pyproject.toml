@@ -1,0 +1,62 @@
+[project]
+name = "arani"
+version = "0.1.0"
+description = "Arani local AI workspace and fully autonomous assistant"
+readme = "README.md"
+authors = [{ name = "VenkatSeshu006" }]
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+requires-python = ">=3.13"
+dependencies = [
+    "beautifulsoup4>=4.15.0",
+    "croniter>=7.0.0",
+    "ddgs>=9.16.1",
+    "easyocr>=1.7.0",
+    "fastapi>=0.104,<1",
+    "google-adk>=2.16.0",
+    "langgraph>=1.0,<2",
+    "langgraph-checkpoint-sqlite>=2.0,<4.0",
+    "litellm>=1.112.2",
+    "mcp==2.3.0",
+    "mss>=7.0.1",
+    "openai>=3.65.0",
+    "pillow>=10.0.0",
+    "playwright>=1.65.3",
+    "prompt-toolkit>=3.0.53",
+    "pyautogui>=0.9.53",
+    "pydantic>=2.14.4",
+    "pynput>=1.7.6",
+    "pypdf>=7,<8",
+    "pypdfium2>=5.15.2,<6 ; sys_platform == 'win32'",
+    "pytesseract>=0.3.10",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "python-dotenv>=1.2.4",
+    "python-pptx>=1.0.2,<2",
+    "pyyaml>=6.0.4",
+    "requests>=2.34.2",
+    "rich>=15.0.0",
+    "starlette>=0.37,<2",
+    "trafilatura>=2,<3",
+    "uiautomation>=2.0.20,<3 ; sys_platform == 'win32'",
+    "uvicorn>=0.30,<1",
+]
+
+[project.optional-dependencies]
+db = [
+    "psycopg[binary]>=3.2",
+    "pymysql>=1.1",
+    "pymongo>=4.10",
+    "redis>=5.0",
+    "pyodbc>=5.1",
+]
+ssh = [
+    "paramiko>=3.5",
+]
+
+[project.scripts]
+arani = "arani:main"
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"

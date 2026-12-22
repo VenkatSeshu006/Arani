@@ -1,0 +1,146 @@
+
+"""
+Arani Filesystem Tools
+Restricted to Arani's designated project workspace.
+"""
+
+from itertools import islice
+from pathlib import Path
+from io import BytesIO, TextIOWrapper
+
+
+class WorkspaceViolationError(Exception):
+    """Raised when an operation attempts to escape the workspace."""
+
+
+class AraniFilesystem:
+    MAX_TEXT_BYTES = 1_000_000
+    MAX_BINARY_BYTES = 10_000_000
+
+    def __init__(
+        self,
+        workspace_root: str = str(Path(__file__).resolve().parents[1] / "workspace/projects"),
+    ):
+        self.workspace_root = Path(workspace_root).resolve()
+        self.workspace_root.mkdir(parents=True, exist_ok=True)
+
+    def _resolve(self, relative_path: str = "") -> Path:
+        """Resolve a path and enforce workspace containment."""
+
+        rel = str(relative_path or "").replace("\\", "/").strip()
+        if rel == "workspace/projects":
+            rel = ""
+        elif rel.startswith("workspace/projects/"):
+            rel = rel[len("workspace/projects/"):]
+
+        target = (self.workspace_root / rel).resolve()
+
+        try:
+            target.relative_to(self.workspace_root)
+        except ValueError:
+            raise WorkspaceViolationError(
+                "Access denied: path is outside Arani's workspace."
+            )
+
+        return target
+
+    def not_found(self, relative_path: str) -> FileNotFoundError:
+        """Return a FileNotFoundError with up to 5 filename matches or 15 top-level entries."""
+        name = Path(str(relative_path or "").replace("\\", "/")).name
+        matches = (
+            [
+                p.relative_to(self.workspace_root).as_posix()
+                for p in islice(self.workspace_root.rglob(name), 5)
+            ]
+            if name
+            else []
+        )
+        if matches:
+            return FileNotFoundError(f"{relative_path} not found. Did you mean: {', '.join(matches)}")
+        top = [p.name for p in islice(sorted(self.workspace_root.iterdir(), key=lambda p: p.name), 15)]
+        return FileNotFoundError(f"{relative_path} not found. Workspace top level: {', '.join(top)}")
+
+    def list_files(self, relative_path: str = ".") -> list[str]:
+        """List files and directories in a workspace location."""
+
+        target = self._resolve(relative_path)
+
+        if not target.exists():
+            raise self.not_found(relative_path)
+
+        if not target.is_dir():
+            raise NotADirectoryError(relative_path)
+
+        results = []
+
+        for item in sorted(target.iterdir()):
+            entry_type = "DIR" if item.is_dir() else "FILE"
+            results.append(f"[{entry_type}] {item.name}")
+
+        return results
+
+    def read_file(self, relative_path: str) -> str:
+        """Read a text file inside the workspace."""
+
+        raw = self.read_bytes(relative_path, max_bytes=self.MAX_TEXT_BYTES)
+        try:
+            with TextIOWrapper(BytesIO(raw), encoding="utf-8") as text_file:
+                return text_file.read()
+        except UnicodeDecodeError:
+            ext = Path(relative_path).suffix or "binary"
+            return f"[Binary file ({ext}, {len(raw)} bytes). Use format-specific tools like extract_pptx_text/extract_docx_text/analyze_xlsx to inspect.]"
+
+    def read_bytes(self, relative_path: str, max_bytes: int | None = None) -> bytes:
+        """Read bounded bytes from a workspace file for format-specific parsers."""
+
+        target = self._resolve(relative_path)
+
+        if target.is_dir():
+            raise IsADirectoryError(f"{relative_path} is a directory; use list_files")
+
+        if not target.exists():
+            raise self.not_found(relative_path)
+
+        if not target.is_file():
+            raise IsADirectoryError(relative_path)
+
+        limit = self.MAX_BINARY_BYTES if max_bytes is None else max_bytes
+        if not isinstance(limit, int) or limit <= 0 or limit > self.MAX_BINARY_BYTES:
+            raise ValueError("Binary read limit must be between 1 byte and 10 MB.")
+
+        if target.stat().st_size > limit:
+            message = (
+                "File exceeds the 1 MB read limit."
+                if limit == self.MAX_TEXT_BYTES
+                else f"File exceeds the {limit} byte read limit."
+            )
+            raise ValueError(message)
+
+        return target.read_bytes()
+
+    def write_file(
+        self,
+        relative_path: str,
+        content: str,
+    ) -> str:
+        """Create or overwrite a text file inside the workspace."""
+
+        target = self._resolve(relative_path)
+
+        from tools.artifact_checks import check_text
+        check_text(target, content)
+        if target.exists() and target.is_dir():
+            raise IsADirectoryError(relative_path)
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+
+        return f"File written successfully: {relative_path}"
+
+    def create_directory(self, relative_path: str) -> str:
+        """Create a directory inside the workspace."""
+
+        target = self._resolve(relative_path)
+        target.mkdir(parents=True, exist_ok=True)
+
+        return f"Directory created successfully: {relative_path}"

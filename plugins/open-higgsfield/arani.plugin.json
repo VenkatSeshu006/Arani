@@ -1,0 +1,17 @@
+{
+  "id": "open-higgsfield",
+  "name": "OpenHiggsfield",
+  "description": "Browse Studio models, preview requests and submit image or video jobs.",
+  "kind": "integration",
+  "enabledByDefault": true,
+  "entrypoint": "plugin.py",
+  "contracts": {
+    "tools": [
+      "higgsfield_generate",
+      "higgsfield_status",
+      "higgsfield_studio",
+      "higgsfield_catalog",
+      "higgsfield_submit"
+    ]
+  }
+}

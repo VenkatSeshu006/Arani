@@ -1,0 +1,14 @@
+{
+  "id": "bla-agents",
+  "name": "BLA Agents",
+  "description": "Audit workspace builds and inspect release artifacts.",
+  "kind": "integration",
+  "enabledByDefault": true,
+  "entrypoint": "plugin.py",
+  "contracts": {
+    "tools": [
+      "bla_audit",
+      "bla_inspect_release"
+    ]
+  }
+}

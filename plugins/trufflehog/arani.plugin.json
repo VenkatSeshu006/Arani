@@ -1,0 +1,13 @@
+{
+  "id": "trufflehog",
+  "name": "TruffleHog",
+  "description": "Check workspace files for exposed credentials with redacted results.",
+  "kind": "integration",
+  "enabledByDefault": true,
+  "entrypoint": "plugin.py",
+  "contracts": {
+    "tools": [
+      "trufflehog_scan"
+    ]
+  }
+}

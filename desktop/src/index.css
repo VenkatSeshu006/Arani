@@ -1,0 +1,367 @@
+:root {
+  /* Light Theme — Muse Dash Editorial Paper */
+  --bg-canvas: #f3f2ec;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f7f6ef;
+  --bg-chips: #e8e7dc;
+  --bg-banner-warn: #f8e27a;
+  --bg-banner-warn-ink: #1d211a;
+  --bg-banner-warn-sub: #3d4238;
+  --bg-banner-calm: #e1ebd0;
+  --bg-banner-calm-ink: #1d211a;
+  --bg-banner-calm-sub: #3d4a35;
+
+  --border-default: #e6e5dc;
+  --border-subtle: #eeede6;
+  --btn-border: #dcdbd0;
+
+  --text-primary: #1d211a;
+  --text-secondary: #5d6457;
+  --text-dim: #5d6457;
+  --text-on-accent: #ffffff;
+  --text-on-ink: #ffffff;
+
+  --accent-primary: #2f55e6;
+  --accent-primary-hover: #2749c9;
+  --accent-secondary: #b0562a;
+  --status-success: #43602a;
+  --status-critical: #b91c1c;
+  --status-info: #3557c9;
+
+  --tint-blue-bg: #e8edff;
+  --tint-blue-fg: #3557c9;
+  --tint-green-bg: #e6efd5;
+  --tint-green-fg: #4b6827;
+  --tint-peach-bg: #fdeadd;
+  --tint-peach-fg: #b0562a;
+  --tint-purple-bg: #efe8fd;
+  --tint-purple-fg: #6a47b6;
+  --tint-amber-bg: #f8e27a;
+  --tint-amber-fg: #4d4718;
+
+  /* Compatibility aliases used by CRM, Plugins, Skydive */
+  --obsidian: var(--bg-canvas);
+  --surface: var(--bg-surface);
+  --surface-raised: var(--bg-elevated);
+  --terminal-green: var(--status-success);
+  --violet: var(--accent-primary);
+  --amber: var(--accent-secondary);
+  --cyan: var(--status-info);
+  --electric-blue: var(--status-info);
+  --magenta: var(--tint-purple-fg);
+  --text-muted: var(--text-secondary);
+
+  /* Muse Dash layout geometry */
+  --card-pad: 24px;
+  --group-gap: 20px;
+  --rail-gap: 20px;
+  --row-pad: 16px;
+  --radius-sm: 12px;
+  --radius-md: 16px;
+  --radius-lg: 26px;
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'Cascadia Code', 'JetBrains Mono', 'Cascadia Mono', Consolas, monospace;
+
+  color: var(--text-primary);
+  background: var(--bg-canvas);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.5;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  color-scheme: light;
+}
+
+[data-theme='dark'] {
+  /* Dark Theme — Arani Obsidian Terminal */
+  --bg-canvas: #000000;
+  --bg-surface: #0d0d0f;
+  --bg-elevated: #18181b;
+  --bg-chips: #18181b;
+  --bg-banner-warn: rgba(245, 161, 93, 0.14);
+  --bg-banner-warn-ink: #e5e5e5;
+  --bg-banner-warn-sub: #f5a15d;
+  --bg-banner-calm: rgba(139, 212, 156, 0.11);
+  --bg-banner-calm-ink: #e5e5e5;
+  --bg-banner-calm-sub: #8bd49c;
+
+  --border-default: #242429;
+  --border-subtle: #242429;
+  --btn-border: #242429;
+
+  --text-primary: #e5e5e5;
+  --text-secondary: #92929d;
+  --text-dim: #92929d;
+  --text-on-accent: #ffffff;
+  --text-on-ink: #000000;
+
+  --accent-primary: #a855f7;
+  --accent-primary-hover: #9333ea;
+  --accent-secondary: #f5a15d;
+  --status-success: #8bd49c;
+  --status-critical: #f07178;
+  --status-info: #60a5fa;
+
+  --tint-blue-bg: rgba(96, 165, 250, 0.14);
+  --tint-blue-fg: #60a5fa;
+  --tint-green-bg: rgba(139, 212, 156, 0.14);
+  --tint-green-fg: #8bd49c;
+  --tint-peach-bg: rgba(245, 161, 93, 0.14);
+  --tint-peach-fg: #f5a15d;
+  --tint-purple-bg: rgba(168, 85, 247, 0.16);
+  --tint-purple-fg: #a855f7;
+  --tint-amber-bg: rgba(245, 161, 93, 0.18);
+  --tint-amber-fg: #f5a15d;
+
+  color-scheme: dark;
+}
+
+body.compact {
+  --card-pad: 17px;
+  --group-gap: 14px;
+  --rail-gap: 14px;
+  --row-pad: 11px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  min-width: 320px;
+  min-height: 100%;
+  margin: 0;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+}
+
+body {
+  min-height: 100vh;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  background: none;
+  border: 0;
+  cursor: pointer;
+  padding: 0;
+}
+
+a {
+  color: var(--accent-primary);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.58;
+}
+
+::selection {
+  color: var(--text-on-accent);
+  background: var(--accent-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ==========================================================================
+   Animated Anime / Game Console Skins (Light & Dark Modes)
+   ========================================================================== */
+
+/* Naruto — Konoha Scroll & Chakra */
+[data-skin='naruto'] {
+  --bg-canvas: #faf2e1;
+  --bg-surface: #fffbf2;
+  --bg-elevated: #f3e4c5;
+  --bg-chips: #ecd8b0;
+  --border-default: #e2c897;
+  --border-subtle: #ebd9b4;
+  --btn-border: #d7b679;
+  --text-primary: #24180c;
+  --text-secondary: #684f34;
+  --accent-primary: #ea580c;
+  --accent-primary-hover: #c2410c;
+  --accent-secondary: #0284c7;
+  --status-success: #15803d;
+  --tint-purple-bg: #ffedd5;
+  --tint-purple-fg: #c2410c;
+  --tint-blue-bg: #e0f2fe;
+  --tint-blue-fg: #0369a1;
+}
+[data-theme='dark'][data-skin='naruto'] {
+  --bg-canvas: #0b0d17;
+  --bg-surface: #121627;
+  --bg-elevated: #1b213a;
+  --bg-chips: #1b213a;
+  --border-default: #2d3454;
+  --border-subtle: #252b46;
+  --btn-border: #3a4269;
+  --text-primary: #f8efe0;
+  --text-secondary: #a8b0cc;
+  --accent-primary: #fb923c;
+  --accent-primary-hover: #f97316;
+  --accent-secondary: #38bdf8;
+  --status-success: #4ade80;
+  --tint-purple-bg: rgba(251, 146, 60, 0.16);
+  --tint-purple-fg: #fb923c;
+  --tint-blue-bg: rgba(56, 189, 248, 0.16);
+  --tint-blue-fg: #38bdf8;
+}
+
+/* Ben 10 — Omnitrix Core */
+[data-skin='ben10'] {
+  --bg-canvas: #edf7f0;
+  --bg-surface: #ffffff;
+  --bg-elevated: #def0e3;
+  --bg-chips: #d0e8d7;
+  --border-default: #b8dbc2;
+  --border-subtle: #cfe5d5;
+  --btn-border: #97c9a6;
+  --text-primary: #0f2116;
+  --text-secondary: #3b5c47;
+  --accent-primary: #16a34a;
+  --accent-primary-hover: #15803d;
+  --accent-secondary: #0f172a;
+  --status-success: #15803d;
+  --tint-purple-bg: #dcfce7;
+  --tint-purple-fg: #15803d;
+  --tint-blue-bg: #e0f2fe;
+  --tint-blue-fg: #0369a1;
+}
+[data-theme='dark'][data-skin='ben10'] {
+  --bg-canvas: #050a07;
+  --bg-surface: #0b140e;
+  --bg-elevated: #112117;
+  --bg-chips: #112117;
+  --border-default: #1f3c2a;
+  --border-subtle: #182e20;
+  --btn-border: #2a5239;
+  --text-primary: #e7f8ec;
+  --text-secondary: #8fb89d;
+  --accent-primary: #22c55e;
+  --accent-primary-hover: #4ade80;
+  --accent-secondary: #a3e635;
+  --status-success: #4ade80;
+  --tint-purple-bg: rgba(34, 197, 94, 0.16);
+  --tint-purple-fg: #4ade80;
+  --tint-blue-bg: rgba(163, 230, 53, 0.14);
+  --tint-blue-fg: #a3e635;
+}
+
+/* Black Clover — Arcane Grimoire */
+[data-skin='blackclover'] {
+  --bg-canvas: #f6f3f3;
+  --bg-surface: #ffffff;
+  --bg-elevated: #ece6e6;
+  --bg-chips: #e3d9d9;
+  --border-default: #d5c5c5;
+  --border-subtle: #e4dada;
+  --btn-border: #c5b0b0;
+  --text-primary: #1a1112;
+  --text-secondary: #5c4648;
+  --accent-primary: #b91c1c;
+  --accent-primary-hover: #991b1b;
+  --accent-secondary: #b45309;
+  --status-success: #15803d;
+  --tint-purple-bg: #fee2e2;
+  --tint-purple-fg: #b91c1c;
+  --tint-blue-bg: #fef3c7;
+  --tint-blue-fg: #92400e;
+}
+[data-theme='dark'][data-skin='blackclover'] {
+  --bg-canvas: #070506;
+  --bg-surface: #120d0f;
+  --bg-elevated: #1e1518;
+  --bg-chips: #1e1518;
+  --border-default: #392429;
+  --border-subtle: #2b1b1f;
+  --btn-border: #4b2d34;
+  --text-primary: #f5ecee;
+  --text-secondary: #b0989d;
+  --accent-primary: #ef4444;
+  --accent-primary-hover: #f87171;
+  --accent-secondary: #f59e0b;
+  --status-success: #86efac;
+  --tint-purple-bg: rgba(239, 68, 68, 0.16);
+  --tint-purple-fg: #f87171;
+  --tint-blue-bg: rgba(245, 158, 11, 0.16);
+  --tint-blue-fg: #fbbf24;
+}
+
+/* One Piece — Grand Line */
+[data-skin='onepiece'] {
+  --bg-canvas: #eef6fb;
+  --bg-surface: #ffffff;
+  --bg-elevated: #deedf7;
+  --bg-chips: #cce2f2;
+  --border-default: #b2d1e8;
+  --border-subtle: #cde0ef;
+  --btn-border: #8ebada;
+  --text-primary: #102436;
+  --text-secondary: #3f5d75;
+  --accent-primary: #dc2626;
+  --accent-primary-hover: #b91c1c;
+  --accent-secondary: #ca8a04;
+  --status-success: #0f766e;
+  --tint-purple-bg: #fee2e2;
+  --tint-purple-fg: #dc2626;
+  --tint-blue-bg: #fef9c3;
+  --tint-blue-fg: #854d0e;
+}
+[data-theme='dark'][data-skin='onepiece'] {
+  --bg-canvas: #06101b;
+  --bg-surface: #0c1b2c;
+  --bg-elevated: #142840;
+  --bg-chips: #142840;
+  --border-default: #224063;
+  --border-subtle: #1a3350;
+  --btn-border: #2e5685;
+  --text-primary: #eaf4fc;
+  --text-secondary: #92b1cc;
+  --accent-primary: #facc15;
+  --accent-primary-hover: #fde047;
+  --accent-secondary: #ef4444;
+  --status-success: #2dd4bf;
+  --tint-purple-bg: rgba(250, 204, 21, 0.15);
+  --tint-purple-fg: #facc15;
+  --tint-blue-bg: rgba(239, 68, 68, 0.15);
+  --tint-blue-fg: #f87171;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .console-ring,
+  .console-led,
+  .console-bar span,
+  .console-modal {
+    animation: none !important;
+    transition: none !important;
+  }
+}

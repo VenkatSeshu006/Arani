@@ -1,0 +1,13 @@
+{
+  "id": "scout",
+  "name": "Scout",
+  "description": "Read supported public profiles when network access is enabled.",
+  "kind": "integration",
+  "enabledByDefault": true,
+  "entrypoint": "plugin.py",
+  "contracts": {
+    "tools": [
+      "scout_scrape_profile"
+    ]
+  }
+}

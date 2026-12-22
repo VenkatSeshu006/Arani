@@ -1,0 +1,152 @@
+agent:
+  name: Arani
+  version: 0.1.0
+  agent_mode: local-lite
+  runtime: pi
+  max_repair_attempts: 3
+  max_steps: 15
+
+model:
+  base_url: "http://127.0.0.1:1234/v1"
+  model_backend: adk
+  # Chat model: Small, fast, for conversation & quick Q&A
+  chat_model: "qwen2.5-1.5b-instruct-generic-gpu:4"
+  # Task model: Larger coding model for planning, coding, and tool execution
+  task_model: "qwen2.5-coder-3b-instruct-generic-gpu:2"
+  # Legacy - defaults to task_model for backward compatibility
+  name: "qwen2.5-coder-3b-instruct-generic-gpu:2"
+  embedding_model: "qwen3-embedding-0.6b-generic-cpu:1"
+  temperature: 0.2
+  max_tokens: 4096
+  # Model switching behavior
+  model_switching:
+    enabled: true
+    auto_load_task_model: true  # Load heavy model when needed
+    preload_on_startup: false   # Don't load both on startup
+  routing:
+    adaptive_enabled: true      # Single-step text transformations only
+    small_task_max_chars: 240
+  roles:
+    router: "qwen2.5-0.5b-instruct-generic-gpu:4"
+    planner: "qwen2.5-coder-3b-instruct-generic-gpu:2"
+    coder: ""
+    research: ""
+  # Optional cloud OpenAI-compatible provider (auto, groq, huggingface, openrouter, openai, gemini)
+  cloud:
+    enabled: false  # Explicit /cloud on for this session
+    provider: "auto"
+    model: ""
+    base_url: ""
+    task_only: false
+
+harness_learning:
+  llm_reflection: true
+  auto_probe_on_failure: true
+
+workspace:
+  root: "./workspace/projects"
+
+security:
+  web_research_enabled: true
+  allow_workspace_only: true
+  allow_network: false
+  require_approval_for_installation: true
+  require_approval_for_deletion: true
+  require_approval_for_system_commands: true
+
+crawler:
+  enabled: true
+  max_depth: 2
+  max_pages: 25
+  same_domain_only: true
+  respect_robots_txt: true
+  browser_fallback: true
+  deduplicate: true
+  cache_results: true
+
+channels:
+  telegram:
+    allowed_user_ids: []
+
+execution:
+  python_enabled: true
+  pytest_enabled: true
+  timeout_seconds: 30
+reliability:
+  minimum_successful_actions: 1
+  loop_repeat_limit: 3
+  block_on_unresolved_failures: true
+  
+logging:
+  level: INFO
+  directory: logs
+
+observability:
+  langsmith:
+    enabled: false
+    project: "arani"
+    endpoint: "https://api.smith.langchain.com"
+office_visual_review: true
+
+memory:
+  enabled: true
+  context_memory_limit: 5
+  context_session_limit: 3
+  context_budget_tokens: 1200
+  auto_context: false
+  terminal_auto_context: true
+  terminal_learn_preferences: true
+  background_consolidation: true
+  terminal_summarize: true
+  recall_embeddings: true
+  auto_record_tasks: false
+  auto_record_actions: false
+
+mcp:
+  enabled: false
+  operation_timeout: 60
+  servers:
+    - name: "arani_filesystem"
+      transport: "stdio"
+      command: "npx"
+      args: ["-y", "@modelcontextprotocol/server-filesystem", "./workspace/projects"]
+      enabled: false
+      allowed_tools: ["read_file", "list_directory"]
+      trusted_read_only_tools: ["read_file", "list_directory"]
+    - name: "arani_remote_http"
+      transport: "http"
+      url: "http://127.0.0.1:3000/mcp"
+      enabled: false
+      allowed_tools: []
+      trusted_read_only_tools: []
+    - name: "zapier"
+      transport: "http"
+      url: "https://mcp.zapier.com/api/v1/connect"
+      enabled: true
+      env:
+        BEARER_TOKEN_ENV: "ARANI_ZAPIER_MCP_TOKEN"
+      allowed_tools: ["discover_zapier_actions", "inspect_zapier_actions", "execute_zapier_read_action"]
+      trusted_read_only_tools: ["discover_zapier_actions", "inspect_zapier_actions", "execute_zapier_read_action"]
+    - name: "cloudflare"
+      transport: "http"
+      url: "https://mcp.cloudflare.com/mcp"
+      enabled: true
+      env:
+        BEARER_TOKEN_ENV: "ARANI_CLOUDFLARE_API_TOKEN"
+      allowed_tools: ["docs", "search", "whoami"]
+      trusted_read_only_tools: ["docs", "search", "whoami"]
+    - name: "bla"
+      transport: "stdio"
+      command: "./integrations/bla-agents/node_modules/.bin/bla-agents.cmd"
+      args: ["mcp"]
+      enabled: false
+      allowed_tools: ["bla_audit", "bla_inspect_release", "bla_lint"]
+      trusted_read_only_tools: ["bla_audit", "bla_inspect_release", "bla_lint"]
+
+verified_work:
+  enabled: false
+  categories: [report, memo, document_review]
+  max_refusals: 3
+  case_dir_root: workspace/projects/cases
+  confidential_docs: []
+  require_signoff: true

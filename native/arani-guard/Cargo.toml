@@ -1,0 +1,11 @@
+[package]
+license = "MIT"
+name = "arani-guard"
+version = "0.1.0"
+edition = "2021"
+description = "Standalone Rust process-tree Job Object supervisor and fast HTML text extractor for Arani"
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
