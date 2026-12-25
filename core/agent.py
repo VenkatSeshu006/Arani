@@ -1271,16 +1271,17 @@ limit and do not pretend the task was completed.
 
             if action in {"run_pytest", "run_arani_pytest"} and stage_tracker._implemented and not stage_tracker._tested:
                 post_implementation_test_attempts += 1
-            # Information-flow taint guard on outbound sink tools.
-            from security.taint import auto_detect_taint, check_taint
-            _arg_taint = auto_detect_taint(json.dumps(arguments, default=str))
-            _taint_violation = check_taint(action, _arg_taint)
-            if _taint_violation:
-                observation = f"BLOCKED: {_taint_violation} Remove secrets/PII before calling '{action}'."
-                self._record_memory_action(action, arguments, "blocked_taint", observation)
-                messages.append({"role": "assistant", "content": response})
-                messages.append({"role": "user", "content": observation})
-                continue
+            # Information-flow taint guard on outbound network/comms sink tools.
+            if action in {"web_search", "http_request", "fetch_webpage", "email_send", "channel_send"}:
+                from security.taint import auto_detect_taint, check_taint
+                _arg_taint = auto_detect_taint(json.dumps(arguments, default=str))
+                _taint_violation = check_taint(action, _arg_taint)
+                if _taint_violation:
+                    observation = f"BLOCKED: {_taint_violation} Remove secrets/PII before calling '{action}'."
+                    self._record_memory_action(action, arguments, "blocked_taint", observation)
+                    messages.append({"role": "assistant", "content": response})
+                    messages.append({"role": "user", "content": observation})
+                    continue
             loop_detector.record(action, arguments, status="attempted")
             if action_guard.is_duplicate(action, arguments):
                 observation = (

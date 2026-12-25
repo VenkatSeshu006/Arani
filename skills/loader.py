@@ -94,10 +94,10 @@ class SkillLoader:
 
     def _brain_skill_roots(self) -> list[Path]:
         try:
-            from memory.second_brain import resolve_brain
+            from memory.second_brain import DEFAULT_CONFIG_PATH, resolve_brain
             import yaml as _yaml
 
-            cfg_path = Path("config.yaml")
+            cfg_path = DEFAULT_CONFIG_PATH
             if not cfg_path.is_file():
                 return []
             cfg = _yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}

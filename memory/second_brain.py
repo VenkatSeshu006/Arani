@@ -263,7 +263,9 @@ def create_brain(locations: dict[str, str], home: str | os.PathLike[str]) -> dic
 
 
 _INDEXABLE_EXTS = frozenset({".md", ".markdown", ".txt", ".csv", ".json"})
-_DEFAULT_INDEX_DB = Path("data") / "second_brain_index.db"
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_CONFIG_PATH = REPO_ROOT / "config.yaml"
+_DEFAULT_INDEX_DB = REPO_ROOT / "data" / "second_brain_index.db"
 
 
 def _init_vault_db(conn: Any) -> None:
@@ -326,11 +328,13 @@ def index_second_brain(
             ("raw", brain.get("raw", ""), 1),
         ]
         count = 0
+        truncated = False
         for section, folder, readonly in sections:
             if not folder or not Path(folder).is_dir():
                 continue
             for fp in sorted(Path(folder).rglob("*")):
                 if count >= max_files:
+                    truncated = True
                     break
                 if not fp.is_file() or fp.suffix.lower() not in _INDEXABLE_EXTS or fp.name.startswith("."):
                     continue
@@ -364,10 +368,11 @@ def index_second_brain(
                     (key, section, stamp[0], stamp[1], readonly),
                 )
                 indexed += 1
-        for stale in set(existing) - seen_paths:
-            conn.execute("DELETE FROM vault_chunks WHERE path = ?", (stale,))
-            conn.execute("DELETE FROM vault_files WHERE path = ?", (stale,))
-            removed += 1
+        if not truncated:
+            for stale in set(existing) - seen_paths:
+                conn.execute("DELETE FROM vault_chunks WHERE path = ?", (stale,))
+                conn.execute("DELETE FROM vault_files WHERE path = ?", (stale,))
+                removed += 1
         conn.commit()
     finally:
         conn.close()

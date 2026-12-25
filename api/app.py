@@ -909,9 +909,9 @@ async def desktop_describe_marks(body: dict[str, Any], raw_request: Request):
 async def second_brain_status():
     """Report resolved Second Brain vault folders, rules file, and skill count."""
     import yaml
-    from memory.second_brain import discover_brain_skills, resolve_brain, rules_of
+    from memory.second_brain import DEFAULT_CONFIG_PATH, discover_brain_skills, resolve_brain, rules_of
 
-    cfg_path = Path("config.yaml")
+    cfg_path = DEFAULT_CONFIG_PATH
     cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) if cfg_path.is_file() else {}
     sb = (cfg or {}).get("second_brain") if isinstance(cfg, dict) else {}
     enabled = bool(isinstance(sb, dict) and sb.get("enabled"))
@@ -932,9 +932,9 @@ async def second_brain_sync(raw_request: Request):
     """Incrementally index Second Brain markdown/text notes into SQLite FTS5."""
     _check_local_origin(raw_request)
     import yaml
-    from memory.second_brain import index_second_brain
+    from memory.second_brain import DEFAULT_CONFIG_PATH, index_second_brain
 
-    cfg_path = Path("config.yaml")
+    cfg_path = DEFAULT_CONFIG_PATH
     cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) if cfg_path.is_file() else {}
     sb = (cfg or {}).get("second_brain") if isinstance(cfg, dict) else {}
     if not isinstance(sb, dict) or not sb.get("enabled"):

@@ -163,9 +163,9 @@ class AraniFilesystem:
         try:
             import yaml
             from core.safety import READ_ONLY_REASON, in_read_only
-            from memory.second_brain import get_read_only_dirs
+            from memory.second_brain import DEFAULT_CONFIG_PATH, get_read_only_dirs
 
-            cfg_path = Path("config.yaml")
+            cfg_path = DEFAULT_CONFIG_PATH
             if not cfg_path.is_file():
                 return
             cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}

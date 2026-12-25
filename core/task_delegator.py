@@ -158,9 +158,6 @@ PROACTIVE_ROLES: dict[str, dict[str, Any]] = {
     "tidier": {"agent": "DeveloperAgent", "action": "inspect", "pattern": r"\b(tidy|organi[sz]e|rename|clean up|sort)\b.{0,40}\b(files?|folders?|downloads|desktop|photos)\b"},
 }
 
-_CHITCHAT_RE_CACHE = None
-
-
 def suggest_subagent(text: str, *, mode: str = "auto") -> dict[str, str] | None:
     """Suggest one of the 5 core subagent roles without an LLM call (or None in 'ask' mode / chit-chat)."""
     import re
