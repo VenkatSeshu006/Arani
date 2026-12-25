@@ -778,9 +778,22 @@ class AraniAgent:
         tools_json_str = json.dumps(compact_tools, separators=(",", ":"))
         llm_timing = bool(os.environ.get("ARANI_LLM_TIMING"))
 
+        from core.time_context import current_time_section
+
+        _time_ctx = current_time_section()
+        _brain_ctx = ""
+        _sb_cfg = self.config.get("second_brain") if isinstance(getattr(self, "config", None), dict) else None
+        if isinstance(_sb_cfg, dict) and _sb_cfg.get("enabled"):
+            from memory.second_brain import second_brain_block
+            from security.prompt_guard import fence_memory
+
+            _raw_brain = second_brain_block(_sb_cfg)
+            if _raw_brain:
+                _brain_ctx = "\n" + fence_memory(_raw_brain, max_chars=4000) + "\n"
         system_prompt = f"""
 You are Arani, a local-first assistant that completes the user's task with the registered tools.
 
+{_time_ctx}{_brain_ctx}
 
 Your goal is to complete the user's task using the available tools.
 
@@ -976,8 +989,13 @@ limit and do not pretend the task was completed.
                     )
                     is_local = getattr(self.llm, "is_local_endpoint", lambda: True)()
                     tools_for_call = tools if (tools and (len(tools) <= 6 or not is_local)) else None
+                    if is_local:
+                        from core.context_compression import rule_based_precompress
+                        call_messages = rule_based_precompress(messages)
+                    else:
+                        call_messages = messages
                     response = self.llm.chat(
-                        messages=messages,
+                        messages=call_messages,
                         system_prompt=system_prompt,
                         tools=tools_for_call,
                         temperature=0.1,
@@ -1253,6 +1271,16 @@ limit and do not pretend the task was completed.
 
             if action in {"run_pytest", "run_arani_pytest"} and stage_tracker._implemented and not stage_tracker._tested:
                 post_implementation_test_attempts += 1
+            # Information-flow taint guard on outbound sink tools.
+            from security.taint import auto_detect_taint, check_taint
+            _arg_taint = auto_detect_taint(json.dumps(arguments, default=str))
+            _taint_violation = check_taint(action, _arg_taint)
+            if _taint_violation:
+                observation = f"BLOCKED: {_taint_violation} Remove secrets/PII before calling '{action}'."
+                self._record_memory_action(action, arguments, "blocked_taint", observation)
+                messages.append({"role": "assistant", "content": response})
+                messages.append({"role": "user", "content": observation})
+                continue
             loop_detector.record(action, arguments, status="attempted")
             if action_guard.is_duplicate(action, arguments):
                 observation = (
@@ -1460,6 +1488,12 @@ limit and do not pretend the task was completed.
                     f"{str(shown)[:600]}"
                 )
                 action_guard.record(action=action, arguments=arguments, status="success", result=result)
+                loop_detector.record_result(action, arguments, str(shown)[:600])
+                _cycle = loop_detector.check_cycle(warn_before_block=True)
+                if _cycle.get("warned"):
+                    observation += f"\nWARNING: Repeated alternating tool cycle ({_cycle['cycle']}). Change approach."
+                elif _cycle.get("blocked"):
+                    observation += f"\nBLOCKED CYCLE: Alternating tool loop ({_cycle['cycle']}) detected. Stop retrying and summarize."
                 newly_completed = stage_tracker.record_success(action)
                 if newly_completed:
                     observation += "\nWORKFLOW EVIDENCE ADDED: " + ", ".join(newly_completed)

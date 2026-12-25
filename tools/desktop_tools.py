@@ -492,6 +492,7 @@ class VisionLoop:
         action_callback: Callable[
             [str, Dict[str, Any], list[dict[str, Any]]], Dict[str, Any]
         ] | None = None,
+        kill_switch: Any | None = None,
     ) -> Dict[str, Any]:
         """Run the bounded observe-act-verify loop under the desktop session lease."""
         try:
@@ -501,6 +502,7 @@ class VisionLoop:
                     max_iterations=max_iterations,
                     verify_callback=verify_callback,
                     action_callback=action_callback,
+                    kill_switch=kill_switch,
                 )
         except TimeoutError as exc:
             return {
@@ -519,6 +521,7 @@ class VisionLoop:
         action_callback: Callable[
             [str, Dict[str, Any], list[dict[str, Any]]], Dict[str, Any]
         ] | None = None,
+        kill_switch: Any | None = None,
     ) -> Dict[str, Any]:
         """
         Execute a sequence of UI automation steps.
@@ -553,6 +556,14 @@ class VisionLoop:
         screenshot: Dict[str, Any] = {}
 
         for iteration in range(max_iterations + 1):
+            if kill_switch is not None and getattr(kill_switch, "stopped", False):
+                return {
+                    "success": False,
+                    "verified": False,
+                    "status": "stopped",
+                    "error": str(getattr(kill_switch, "reason", None) or "Stopped by kill switch."),
+                    "steps": steps,
+                }
             screenshot = self.capture.capture()
             if not screenshot.get("success"):
                 return {
@@ -727,6 +738,25 @@ Be concise and actionable.
 
 
 # Public API for tool registration
+def check_target_safety(exe: Optional[str] = None, label: Optional[str] = None) -> Dict[str, Any]:
+    """Guard desktop clicks/typing against HANDS_OFF apps and destructive button labels."""
+    from core.safety import hands_off, is_risky_click, risky_kind
+
+    blocked_app = hands_off(exe) if exe else None
+    if blocked_app:
+        return {
+            "level": "block",
+            "reason": f"Refusing to click or type inside {blocked_app} for safety.",
+        }
+    if label and is_risky_click(label):
+        return {
+            "level": "ask",
+            "reason": f"Confirm before clicking '{label}' ({risky_kind(label)}).",
+            "risky_kind": risky_kind(label),
+        }
+    return {"level": "safe", "reason": ""}
+
+
 def annotate_screen_target(
     x: int,
     y: int,

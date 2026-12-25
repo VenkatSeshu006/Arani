@@ -879,6 +879,80 @@ async def desktop_annotate(body: dict[str, Any], raw_request: Request):
     return res
 
 
+@app.post("/api/v1/desktop/draw")
+async def desktop_draw(body: dict[str, Any], raw_request: Request):
+    """Validate structured Skydive overlay marks (no eval or model-written code)."""
+    _check_local_origin(raw_request)
+    from core.draw_schema import validate_draw_payload
+
+    ok, errors, normalized = validate_draw_payload(body)
+    if not ok:
+        raise HTTPException(status_code=400, detail={"errors": errors})
+    return {"success": True, "payload": normalized}
+
+
+@app.post("/api/v1/desktop/describe-marks")
+async def desktop_describe_marks(body: dict[str, Any], raw_request: Request):
+    """Classify user-drawn pen strokes and return a natural-language hint for the model."""
+    _check_local_origin(raw_request)
+    from core.marks import describe_marks, shape_of
+
+    strokes = body.get("strokes") or []
+    rect = body.get("rect") or [0, 0, 1, 1]
+    if not isinstance(strokes, list) or not isinstance(rect, list) or len(rect) != 4:
+        raise HTTPException(status_code=400, detail="Expected strokes (list) and rect ([x, y, w, h]).")
+    shapes = [shape_of(s) for s in strokes[:8] if isinstance(s, list) and s]
+    return {"success": True, "description": describe_marks(strokes, rect), "shapes": shapes}
+
+
+@app.get("/api/v1/second-brain/status")
+async def second_brain_status():
+    """Report resolved Second Brain vault folders, rules file, and skill count."""
+    import yaml
+    from memory.second_brain import discover_brain_skills, resolve_brain, rules_of
+
+    cfg_path = Path("config.yaml")
+    cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) if cfg_path.is_file() else {}
+    sb = (cfg or {}).get("second_brain") if isinstance(cfg, dict) else {}
+    enabled = bool(isinstance(sb, dict) and sb.get("enabled"))
+    brain = resolve_brain(sb) if enabled else None
+    rules = rules_of(brain["root"]) if brain else None
+    skills = discover_brain_skills(sb) if brain else []
+    return {
+        "enabled": enabled,
+        "configured": bool(brain),
+        "locations": brain,
+        "rules_file": rules["file"] if rules else None,
+        "skill_count": len(skills),
+    }
+
+
+@app.post("/api/v1/second-brain/sync")
+async def second_brain_sync(raw_request: Request):
+    """Incrementally index Second Brain markdown/text notes into SQLite FTS5."""
+    _check_local_origin(raw_request)
+    import yaml
+    from memory.second_brain import index_second_brain
+
+    cfg_path = Path("config.yaml")
+    cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) if cfg_path.is_file() else {}
+    sb = (cfg or {}).get("second_brain") if isinstance(cfg, dict) else {}
+    if not isinstance(sb, dict) or not sb.get("enabled"):
+        raise HTTPException(status_code=400, detail="Second brain is disabled in config.yaml.")
+    res = await asyncio.to_thread(index_second_brain, sb)
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error", "Sync failed."))
+    return res
+
+
+@app.get("/api/v1/second-brain/search")
+async def second_brain_search_api(q: str, limit: int = 8):
+    """Search indexed Second Brain notes with file citations."""
+    from memory.second_brain import search_second_brain
+
+    return {"query": q, "hits": search_second_brain(q, limit=limit)}
+
+
 @app.get("/api/v1/speech/status")
 async def api_speech_status():
     from tools.speech import speech_status

@@ -54,6 +54,21 @@ class ModelRouter:
         self.pending_model_switch: Optional[str] = None
         self._client_cache: dict[str, Any] = {}
         self._route_history: list[dict[str, str]] = []
+        from core.model_limits import ModelLimits
+        self.limits = ModelLimits()
+
+    def record_model_error(self, model: str, error: Any) -> dict[str, Any] | None:
+        """Record a cooldown for a model when a quota/rate/auth/missing/down error occurs."""
+        from core.model_limits import limit_from
+
+        info = limit_from(error)
+        if info and model:
+            self.limits.mark(model, info["until"], kind=info["kind"])
+        return info
+
+    def is_model_available(self, model: str) -> bool:
+        """Return False if a model is currently in cooldown."""
+        return not (model and self.limits.is_limited(model))
 
     def classify_task_complexity(self, task: str) -> dict[str, Any]:
         """Conservative deterministic complexity profile; never routes risky work down-tier."""

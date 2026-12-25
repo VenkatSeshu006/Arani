@@ -34,7 +34,11 @@ class OCREngine:
             return "easyocr"
         except ImportError:
             pass
-        
+
+        import os
+        if os.name == "nt":
+            return "windows_ocr"
+
         raise ImportError(
             "No OCR backend available. Install: pip install pytesseract pillow easyocr"
         )
@@ -64,6 +68,8 @@ class OCREngine:
                 return self._extract_tesseract(image_source, lang)
             elif self.backend == "easyocr":
                 return self._extract_easyocr(image_source, lang)
+            elif self.backend == "windows_ocr":
+                return self._extract_windows_ocr(image_source)
             else:
                 return {"success": False, "error": "No OCR backend"}
         except Exception as e:
@@ -175,6 +181,76 @@ class OCREngine:
         except Exception as e:
             logger.error(f"EasyOCR failed: {e}")
             return {"success": False, "error": str(e)}
+
+    def _extract_windows_ocr(self, image_source: str) -> Dict[str, Any]:
+        """Extract text using built-in Windows.Media.Ocr via PowerShell (no Tesseract required)."""
+        import json
+        import os
+        import subprocess
+        from tempfile import NamedTemporaryFile
+
+        cleanup = False
+        if image_source.startswith("data:"):
+            img_path = self._save_base64_image(image_source)
+            cleanup = True
+        elif Path(image_source).exists():
+            img_path = str(Path(image_source).resolve())
+        else:
+            raw = base64.b64decode(image_source)
+            with NamedTemporaryFile(suffix=".png", delete=False) as tf:
+                tf.write(raw)
+                img_path = tf.name
+            cleanup = True
+
+        ps = (
+            "$ErrorActionPreference = 'Stop'; "
+            "Add-Type -AssemblyName System.Runtime.WindowsRuntime; "
+            "$null = [Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]; "
+            "$null = [Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]; "
+            "$null = [Windows.Graphics.Imaging.BitmapDecoder,Windows.Foundation,ContentType=WindowsRuntime]; "
+            "function Await($op, $t) { "
+            "  $m = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0].MakeGenericMethod($t); "
+            "  $task = $m.Invoke($null, @($op)); $task.Wait(); return $task.Result "
+            "}; "
+            "$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($env:ARANI_OCR_PATH)) ([Windows.Storage.StorageFile]); "
+            "$stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream]); "
+            "$decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder]); "
+            "$bmp = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap]); "
+            "$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages(); "
+            "$res = Await ($engine.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult]); "
+            "$blocks = @(); "
+            "foreach ($line in $res.Lines) { foreach ($w in $line.Words) { "
+            "  $r = $w.BoundingRect; $blocks += @{ text = $w.Text; confidence = 100; bbox = @{ x = [int]$r.X; y = [int]$r.Y; width = [int]$r.Width; height = [int]$r.Height } } "
+            "} }; "
+            "@{ text = $res.Text; blocks = $blocks } | ConvertTo-Json -Depth 4 -Compress"
+        )
+        try:
+            proc = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-Command", ps],
+                env={**os.environ, "ARANI_OCR_PATH": img_path},
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+                check=False,
+            )
+            if proc.returncode != 0:
+                return {"success": False, "error": (proc.stderr or proc.stdout or "Windows OCR failed").strip()[:300]}
+            parsed = json.loads(proc.stdout.strip() or "{}")
+            return {
+                "success": True,
+                "text": str(parsed.get("text") or "").strip(),
+                "confidence": 1.0 if parsed.get("text") else 0.0,
+                "blocks": parsed.get("blocks") or [],
+                "backend": "windows_ocr",
+            }
+        except Exception as e:
+            logger.error(f"Windows OCR failed: {e}")
+            return {"success": False, "error": str(e)}
+        finally:
+            if cleanup:
+                Path(img_path).unlink(missing_ok=True)
     
     def _load_image(self, image_source: str):
         """Load image from file path or base64."""

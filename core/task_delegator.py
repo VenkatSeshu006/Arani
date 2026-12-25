@@ -147,3 +147,33 @@ class TaskDelegator:
             assignments=assignments,
             unassigned=unassigned,
         )
+
+
+# Zero-LLM proactive delegation mapping (5 core subagent roles -> Arani agents).
+PROACTIVE_ROLES: dict[str, dict[str, Any]] = {
+    "scout": {"agent": "ResearchAgent", "action": "research", "pattern": r"\b(research|search online|compare|latest news|find out|look up)\b"},
+    "builder": {"agent": "DeveloperAgent", "action": "implementation", "pattern": r"\b(build|code|implement|debug|fix|refactor|script|endpoint|test|pytest)\b"},
+    "writer": {"agent": "WriterAgent", "action": "write", "pattern": r"\b(write|draft|compose)\b.{0,40}\b(essay|report|article|email|letter|post|slides?|deck|doc|proposal|summary|blog)\b"},
+    "reviewer": {"agent": "VerifierAgent", "action": "verify", "pattern": r"\b(review|proofread|audit|double.?check|look over|verify)\b"},
+    "tidier": {"agent": "DeveloperAgent", "action": "inspect", "pattern": r"\b(tidy|organi[sz]e|rename|clean up|sort)\b.{0,40}\b(files?|folders?|downloads|desktop|photos)\b"},
+}
+
+_CHITCHAT_RE_CACHE = None
+
+
+def suggest_subagent(text: str, *, mode: str = "auto") -> dict[str, str] | None:
+    """Suggest one of the 5 core subagent roles without an LLM call (or None in 'ask' mode / chit-chat)."""
+    import re
+
+    if mode != "auto":
+        return None
+    t = str(text or "").strip()
+    if not t or len(t.split()) < 3:
+        return None
+    if re.search(r"\b(click|double.?click|scroll|screenshot|on my screen|on my desktop)\b", t, re.I):
+        return None
+    for role in ("reviewer", "tidier", "writer", "scout", "builder"):
+        spec = PROACTIVE_ROLES[role]
+        if re.search(spec["pattern"], t, re.I):
+            return {"role": role, "agent": spec["agent"], "action": spec["action"]}
+    return None

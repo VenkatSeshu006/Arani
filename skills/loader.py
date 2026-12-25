@@ -92,14 +92,37 @@ class SkillLoader:
         _SKILL_PARSE_CACHE[resolved_file] = (mtime_ns, skill)
         return skill
 
+    def _brain_skill_roots(self) -> list[Path]:
+        try:
+            from memory.second_brain import resolve_brain
+            import yaml as _yaml
+
+            cfg_path = Path("config.yaml")
+            if not cfg_path.is_file():
+                return []
+            cfg = _yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+            sb = cfg.get("second_brain") if isinstance(cfg, dict) else None
+            if not isinstance(sb, dict) or not sb.get("enabled"):
+                return []
+            brain = resolve_brain(sb)
+            skills_dir = Path(brain["skills"]) if brain and brain.get("skills") else None
+            return [skills_dir] if skills_dir and skills_dir.is_dir() else []
+        except Exception:
+            return []
+
     def discover(self) -> list[Skill]:
         skills = []
-        roots = [self.library_path, *self._enabled_plugin_roots()]
+        brain_roots = self._brain_skill_roots()
+        roots = [self.library_path, *self._enabled_plugin_roots(), *brain_roots]
+        external_roots = {r.resolve() for r in brain_roots}
+
+        from security.prompt_guard import is_safe_skill_text
 
         seen_names = set()
         for root in roots:
             if not root.is_dir():
                 continue
+            is_external = root.resolve() in external_roots
             for skill_dir in sorted(root.iterdir()):
                 if not skill_dir.is_dir():
                     continue
@@ -109,6 +132,8 @@ class SkillLoader:
                     continue
 
                 try:
+                    if is_external and not is_safe_skill_text(skill_file.read_text(encoding="utf-8")):
+                        continue
                     skill = self._parse_skill_file(skill_file, skill_dir)
                     if skill.name not in seen_names:
                         seen_names.add(skill.name)

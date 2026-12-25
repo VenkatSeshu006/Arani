@@ -159,6 +159,27 @@ class AraniFilesystem:
 
         return target.read_bytes()
 
+    def _guard_read_only_brain(self, target: Path) -> None:
+        try:
+            import yaml
+            from core.safety import READ_ONLY_REASON, in_read_only
+            from memory.second_brain import get_read_only_dirs
+
+            cfg_path = Path("config.yaml")
+            if not cfg_path.is_file():
+                return
+            cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+            sb = cfg.get("second_brain") if isinstance(cfg, dict) else None
+            if not isinstance(sb, dict) or not sb.get("enabled"):
+                return
+            ro_dirs = get_read_only_dirs(sb)
+            if ro_dirs and in_read_only(target, Path.home(), ro_dirs):
+                raise PermissionError(READ_ONLY_REASON)
+        except PermissionError:
+            raise
+        except Exception:
+            return
+
     def write_file(
         self,
         relative_path: str,
@@ -167,6 +188,7 @@ class AraniFilesystem:
         """Create or overwrite a text file inside the workspace."""
 
         target = self._resolve(relative_path)
+        self._guard_read_only_brain(target)
 
         from tools.artifact_checks import check_text
         check_text(target, content)
@@ -182,6 +204,7 @@ class AraniFilesystem:
         """Create a directory inside the workspace."""
 
         target = self._resolve(relative_path)
+        self._guard_read_only_brain(target)
         target.mkdir(parents=True, exist_ok=True)
 
         return f"Directory created successfully: {relative_path}"

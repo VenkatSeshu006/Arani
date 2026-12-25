@@ -138,7 +138,24 @@ def _handle_windows_desktop_command(text: str) -> dict[str, Any] | None:
         return None
 
     from tools.advanced_desktop_tools import ApplicationLauncher, WindowManager, _WINDOWS_APP_ALIASES
+    from tools.instant_commands import match_instant
     import shutil
+
+    instant = match_instant(raw)
+    if instant is not None and instant.kind == "press" and instant.keys:
+        try:
+            from tools.desktop_tools import KeyboardInput
+            res = KeyboardInput().hotkey(*instant.keys)
+            ok = bool(res.get("success"))
+            combo = "+".join(instant.keys)
+            return {
+                "intent": "TASK",
+                "status": "completed" if ok else "needs_review",
+                "answer": f"Pressed {combo}." if ok else (res.get("error") or f"Could not press {combo}."),
+                "result": res,
+            }
+        except Exception as exc:
+            return {"intent": "TASK", "status": "needs_review", "answer": str(exc)}
 
     if re.fullmatch(r"(?:please\s+)?(?:list|show|what)\s+(?:all\s+|currently\s+)?(?:open\s+)?windows(?:\s+are\s+open)?[?!.]*", raw, re.I):
         res = WindowManager().list_windows()

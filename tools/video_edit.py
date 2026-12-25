@@ -10,6 +10,17 @@ import textwrap
 import wave
 
 
+def _publish_new_file(tmp: Path, target: Path) -> None:
+    """Publish `tmp` to `target` without overwriting; falls back to exclusive copy if hardlinks are blocked."""
+    try:
+        os.link(tmp, target)
+    except PermissionError:
+        import shutil
+
+        with tmp.open("rb") as src, target.open("xb") as dst:
+            shutil.copyfileobj(src, dst)
+
+
 def _run(*args):
     try:
         from imageio_ffmpeg import get_ffmpeg_exe
@@ -138,7 +149,7 @@ class VideoEditor:
                             "-f", "null", "-")
             if not re.search(r"frame=\s*[1-9]", verified):
                 raise ValueError("The edit produced no video frames.")
-            os.link(tmp, target)
+            _publish_new_file(tmp, target)
         return {"success": True, "output": output_path, "cuts": len(cuts),
                 "removed_seconds": sum(b-a for a, b in cuts) / 30, "bytes": target.stat().st_size}
 
@@ -184,5 +195,5 @@ class VideoEditor:
                 raise ValueError("No speech detected. No caption file written.")
             tmp = Path(folder) / "captions.srt"
             tmp.write_text("\n\n".join(blocks) + "\n", encoding="utf-8")
-            os.link(tmp, target)
+            _publish_new_file(tmp, target)
         return {"success": True, "output": output_path, "cues": len(blocks), "content_is_untrusted": True}

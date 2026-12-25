@@ -120,7 +120,8 @@ def transcribe_wav_bytes(wav_bytes: bytes, *, language: str = "en-US") -> dict[s
             model = WhisperModel("base", device="cpu", compute_type="int8")
             segments, _ = model.transcribe(str(tmp_path), language=language.split("-")[0])
             text = " ".join(seg.text.strip() for seg in segments).strip()
-            return {"success": True, "text": text, "backend": "faster_whisper"}
+            from tools.audio_vad import clean_transcript
+            return {"success": True, "text": clean_transcript(text), "backend": "faster_whisper"}
 
         if not _is_windows():
             return {"success": False, "error": "No local STT backend available (install faster-whisper)."}
@@ -147,9 +148,10 @@ def transcribe_wav_bytes(wav_bytes: bytes, *, language: str = "en-US") -> dict[s
         )
         if proc.returncode != 0:
             return {"success": False, "error": (proc.stderr or proc.stdout or "STT failed").strip()[:300]}
+        from tools.audio_vad import clean_transcript
         return {
             "success": True,
-            "text": (proc.stdout or "").strip(),
+            "text": clean_transcript((proc.stdout or "").strip()),
             "backend": "windows_system_speech",
         }
     except Exception as exc:
@@ -198,9 +200,10 @@ def _capture_utterance(timeout_seconds: int) -> dict[str, Any]:
         )
         if proc.returncode != 0:
             return {"success": False, "error": (proc.stderr or proc.stdout or "Microphone STT failed").strip()[:300]}
+        from tools.audio_vad import clean_transcript
         return {
             "success": True,
-            "text": (proc.stdout or "").strip(),
+            "text": clean_transcript((proc.stdout or "").strip()),
             "backend": "windows_system_speech",
         }
     except Exception as exc:

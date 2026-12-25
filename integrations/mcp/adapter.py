@@ -13,6 +13,10 @@ class MCPToolAdapter:
         self.approval_callback = approval_callback
 
     def _is_trusted_read_only(self, server_name, tool_name):
+        from core.safety import check_mcp_call
+
+        if check_mcp_call(tool_name).get("always"):
+            return False
         configs = getattr(self.manager, "configs", {})
         config = configs.get(server_name)
         return (

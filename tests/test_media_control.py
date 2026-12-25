@@ -44,6 +44,7 @@ def test_episode_resolution_and_ambiguity():
 
 def test_native_playback_and_fullscreen(monkeypatch):
     url = "https://www.youtube.com/watch?v=abcdefghijk"
+    monkeypatch.setattr(web.WebIntelligence, "inspect_url_safety", lambda self, u: {"safe": True})
     monkeypatch.setattr(web, "_browser_executable", lambda b: "brave.exe")
     launch = Mock(return_value="brave")
     monkeypatch.setattr(web, "_open_with_browser", launch)

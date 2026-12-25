@@ -150,3 +150,17 @@ verified_work:
   case_dir_root: workspace/projects/cases
   confidential_docs: []
   require_signoff: true
+
+second_brain:
+  enabled: true
+  auto_save: true
+  root: ""
+  raw: ""
+  context: ""
+  research: ""
+  projects: ""
+  agents: ""
+
+briefing:
+  enabled: true
+  day_starts_hour: 4

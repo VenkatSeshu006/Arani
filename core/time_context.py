@@ -1,0 +1,59 @@
+"""Timezone-aware local time context for grounding prompts (adapted from OpenJarvis, Apache-2.0)."""
+
+from __future__ import annotations
+
+import contextvars
+from datetime import datetime, timedelta, tzinfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+TIMEZONE_HEADER = "x-arani-timezone"
+
+_request_timezone: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "arani_request_timezone", default=None
+)
+
+
+def valid_timezone(name: str | None) -> str | None:
+    if not name or len(name) > 64:
+        return None
+    try:
+        ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        return None
+    return name
+
+
+def set_request_timezone(name: str | None) -> contextvars.Token:
+    return _request_timezone.set(valid_timezone(name))
+
+
+def reset_request_timezone(token: contextvars.Token) -> None:
+    _request_timezone.reset(token)
+
+
+def resolve_timezone(configured: str = "") -> tuple[str | None, tzinfo]:
+    name = _request_timezone.get() or valid_timezone(configured)
+    if name:
+        return name, ZoneInfo(name)
+    local = datetime.now().astimezone().tzinfo
+    key = getattr(local, "key", None)
+    return key, local  # type: ignore[return-value]
+
+
+def _offset(delta: timedelta | None) -> str:
+    minutes = int((delta or timedelta()).total_seconds() // 60)
+    sign = "+" if minutes >= 0 else "-"
+    hours, mins = divmod(abs(minutes), 60)
+    return f"UTC{sign}{hours:02d}:{mins:02d}"
+
+
+def current_time_section(configured: str = "", now: datetime | None = None) -> str:
+    name, zone = resolve_timezone(configured)
+    local = (now or datetime.now(zone)).astimezone(zone)
+    label = f"{name} ({_offset(local.utcoffset())})" if name else _offset(local.utcoffset())
+    return (
+        "## Current Time\n\n"
+        f"The user's time zone is {label}. "
+        f"Their current local time is {local.strftime('%A %Y-%m-%d %H:%M')}. "
+        "Convert UTC timestamps from tools to the user's time zone and label them."
+    )

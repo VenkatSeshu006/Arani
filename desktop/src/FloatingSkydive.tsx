@@ -27,6 +27,11 @@ export default function FloatingSkydive({
   const [listening, setListening] = useState(false)
   const [voiceOutput, setVoiceOutput] = useState(false)
   const [screenPreview, setScreenPreview] = useState<{ image: string; windowTitle: string } | null>(null)
+  const [drawMode, setDrawMode] = useState(false)
+  const [strokes, setStrokes] = useState<Array<Array<[number, number]>>>([])
+  const [markHint, setMarkHint] = useState<string>('')
+  const drawingRef = useRef<Array<[number, number]> | null>(null)
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const [speechError, setSpeechError] = useState<string | null>(null)
   const [capturing, setCapturing] = useState(false)
   const lastSpokenRef = useRef<string | null>(null)
@@ -96,6 +101,8 @@ export default function FloatingSkydive({
         image: `data:image/png;base64,${String(data.image_base64 || '')}`,
         windowTitle: String(data.active_window || 'Desktop'),
       })
+      setStrokes([])
+      setMarkHint('')
     } catch (err) {
       setSpeechError(getErrorMessage(err))
     } finally {
@@ -107,8 +114,73 @@ export default function FloatingSkydive({
     e.preventDefault()
     const clean = input.trim()
     if (!clean || sending) return
-    onSubmitPrompt(clean)
+    const prompt = markHint ? `${clean}\n\n${markHint}` : clean
+    onSubmitPrompt(prompt)
     setInput('')
+    setMarkHint('')
+    setStrokes([])
+  }
+
+  function pointerCoords(e: React.PointerEvent<HTMLCanvasElement>): [number, number] {
+    const rect = e.currentTarget.getBoundingClientRect()
+    const sx = e.currentTarget.width / Math.max(1, rect.width)
+    const sy = e.currentTarget.height / Math.max(1, rect.height)
+    return [Math.round((e.clientX - rect.left) * sx), Math.round((e.clientY - rect.top) * sy)]
+  }
+
+  function redrawCanvas(nextStrokes: Array<Array<[number, number]>>, active?: Array<[number, number]>) {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
+    ctx.strokeStyle = '#14b8a6'
+    ctx.lineWidth = 2.5
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    const all = active ? [...nextStrokes, active] : nextStrokes
+    for (const s of all) {
+      if (s.length < 2) continue
+      ctx.beginPath()
+      ctx.moveTo(s[0][0], s[0][1])
+      for (let i = 1; i < s.length; i++) ctx.lineTo(s[i][0], s[i][1])
+      ctx.stroke()
+    }
+  }
+
+  function onCanvasDown(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (!drawMode) return
+    const pt = pointerCoords(e)
+    drawingRef.current = [pt]
+    redrawCanvas(strokes, drawingRef.current)
+  }
+
+  function onCanvasMove(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (!drawMode || !drawingRef.current) return
+    drawingRef.current.push(pointerCoords(e))
+    redrawCanvas(strokes, drawingRef.current)
+  }
+
+  async function onCanvasUp(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (!drawMode || !drawingRef.current) return
+    const completed = drawingRef.current
+    drawingRef.current = null
+    const next = [...strokes, completed]
+    setStrokes(next)
+    redrawCanvas(next)
+    try {
+      const res = await fetch(`${API_BASE}/desktop/describe-marks`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ strokes: next, rect: [0, 0, e.currentTarget.width, e.currentTarget.height] }),
+      })
+      if (res.ok) {
+        const data = await res.json()
+        setMarkHint(String(data.description || ''))
+      }
+    } catch {
+      // Keep drawn strokes even if description endpoint is unavailable.
+    }
   }
 
   return (
@@ -149,9 +221,50 @@ export default function FloatingSkydive({
         <div className="skydive-preview">
           <div className="skydive-preview-meta">
             <span className="micro-label">ACTIVE: {screenPreview.windowTitle}</span>
-            <button type="button" className="skydive-clear-btn" onClick={() => setScreenPreview(null)}>Hide</button>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className="skydive-clear-btn"
+                onClick={() => setDrawMode((m) => !m)}
+              >
+                {drawMode ? 'Done marking' : 'Circle / mark'}
+              </button>
+              {strokes.length > 0 && (
+                <button
+                  type="button"
+                  className="skydive-clear-btn"
+                  onClick={() => {
+                    setStrokes([])
+                    setMarkHint('')
+                    redrawCanvas([])
+                  }}
+                >
+                  Clear
+                </button>
+              )}
+              <button type="button" className="skydive-clear-btn" onClick={() => setScreenPreview(null)}>Hide</button>
+            </div>
           </div>
-          <img src={screenPreview.image} alt={`Screen capture of ${screenPreview.windowTitle}`} />
+          <div style={{ position: 'relative' }}>
+            <img src={screenPreview.image} alt={`Screen capture of ${screenPreview.windowTitle}`} />
+            <canvas
+              ref={canvasRef}
+              width={360}
+              height={220}
+              onPointerDown={onCanvasDown}
+              onPointerMove={onCanvasMove}
+              onPointerUp={(e) => void onCanvasUp(e)}
+              style={{
+                position: 'absolute',
+                inset: 0,
+                width: '100%',
+                height: '100%',
+                cursor: drawMode ? 'crosshair' : 'default',
+                pointerEvents: drawMode ? 'auto' : 'none',
+              }}
+            />
+          </div>
+          {markHint && <div className="micro-label" style={{ marginTop: 4 }}>{markHint}</div>}
         </div>
       )}
       {speechError && <p className="skydive-error" role="alert">{speechError}</p>}
