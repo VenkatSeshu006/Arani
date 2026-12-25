@@ -7,6 +7,7 @@ The root MIT license applies to original Arani code. Bundled components retain t
 - OpenClaw-compatible guides in the skill library include material from [OpenClaw](https://github.com/openclaw/openclaw). The upstream MIT terms follow.
 - Desktop safety, VAD, frame gating, Win32 display, gesture, and instant-command helpers include code adapted from Open Skydive (MIT, Copyright (c) 2026 Freefall contributors & Open Skydive contributors).
 - Taint tracking, rate limiting, savings math, time context, context compression, mount security, hash-chained audit logging, RBAC capabilities, semantic chunking, browser AX tree formatting, unified diff patching, and Windows service/audit scripts include patterns adapted from OpenJarvis (Apache-2.0, Copyright 2025 The OpenJarvis Authors).
+- Language catalog, window snapping, spoken control disambiguation, email send guard, input guard, pointer glide, double-tap detector, and browser tab helpers include patterns adapted from Jiwa (MIT, Copyright (c) 2026 Aryabandhu and Yashu Developer / Jiwa).
 - Independently downloaded integrations and package dependencies remain under their respective licenses.
 
 MIT License
