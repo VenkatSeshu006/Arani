@@ -61,7 +61,7 @@ jobs:
       - name: Run Python tests
         run: uv run --locked -- python -m pytest -q --deselect=tests/acceptance/test_advanced_features_comprehensive.py::TestAdvancedDesktopTools --junitxml=reports/tests.xml
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: regression-results
