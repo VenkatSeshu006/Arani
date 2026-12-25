@@ -24,7 +24,7 @@ import yaml
 from langgraph.graph import END, START, StateGraph
 
 from core.conversation_constraints import ConversationConstraintLedger
-from tools.calculator import SafeCalculator
+from core.exact_answers import exact_answer
 from core.harness_learning import ExperienceLibrary, ExperienceReflector, infer_domain, propose_probe_compose
 from core.model_router import ModelRouter, RequestType
 from core.observability import configure_langsmith, trace_run
@@ -206,6 +206,8 @@ class AraniGatewayHub:
     ):
         self.arani_root = Path(arani_root) if arani_root else Path(__file__).resolve().parents[1]
         self.config = config if config is not None else self._load_config()
+        self._approval_lock = threading.Lock()
+        self._pending_buttons = {}
         self.model_router = ModelRouter(self.config)
         self.intent_router = AraniRouter()
         self._llm_factory = llm_factory
@@ -551,9 +553,7 @@ class AraniGatewayHub:
 
         mode = (state.get("mode") or "auto").strip().lower()
         if mode == "auto" and state.get("chat_handler") is None and state.get("task_handler") is None:
-            literal = re.fullmatch(r"(?:reply|respond|answer)(?: with)? exactly[: ]+([a-zA-Z0-9_.-]{1,128})", text, re.I)
-            model = "literal" if literal else "calculator"
-            answer = literal[1] if literal else SafeCalculator().answer_request(text)
+            model, answer = exact_answer(text)
             if answer is not None:
                 thread_id = state.get("conversation_id") or state.get("thread_id")
                 constraints = self.constraint_ledger.for_conversation(thread_id)
@@ -1028,6 +1028,14 @@ class AraniGatewayHub:
             options["blocked_tool_categories"] = list(CHANNEL_BLOCKED_TOOL_CATEGORIES)
         return OrchestratorAgent(arani_agent_options=options or None, progress_callback=event_callback)
 
+    def _telegram_owner(self):
+        ids = ((self.config.get("channels") or {}).get("telegram") or {}).get("allowed_user_ids")
+        if isinstance(ids, list):
+            for value in ids:
+                if str(value).isdecimal() and int(value) > 0:
+                    return int(value)
+        return None
+
     def route_approval_prompt(
         self,
         prompt_text: str,
@@ -1037,20 +1045,24 @@ class AraniGatewayHub:
         telegram_adapter=None,
     ) -> dict[str, Any]:
         """Send approval prompts only to the configured Telegram owner ID (inline button) or local console."""
-        raw_ids = ((self.config.get("channels") or {}).get("telegram") or {}).get("allowed_user_ids") or []
-        owner_id = None
-        for item in raw_ids:
-            try:
-                owner_id = int(item)
-                break
-            except (TypeError, ValueError):
-                continue
+        owner_id = self._telegram_owner()
         if origin_channel == "telegram" and owner_id is not None:
             if telegram_adapter is None:
                 from integrations.channels.adapters import TelegramChannelAdapter
                 allow_net = bool((self.config.get("security") or {}).get("allow_network", False))
                 telegram_adapter = TelegramChannelAdapter(allow_network=allow_net)
-            out = telegram_adapter.send_approval_prompt(owner_id, prompt_text, approval_id)
+            if not isinstance(approval_id, str) or not approval_id.strip():
+                raise ValueError("Approval ID is required.")
+            token = uuid.uuid4().hex
+            out = telegram_adapter.send_approval_prompt(owner_id, prompt_text, token)
+            if out.delivered:
+                with self._approval_lock:
+                    now = time.monotonic()
+                    self._pending_buttons = {
+                        k: v for k, v in self._pending_buttons.items()
+                        if v[2] > now and v[1] != approval_id
+                    }
+                    self._pending_buttons[token] = (owner_id, approval_id, now + 300)
             return {
                 "target": "telegram_owner",
                 "owner_id": owner_id,
@@ -1067,23 +1079,21 @@ class AraniGatewayHub:
 
     def handle_approval_callback(self, user_id: int | str | None, callback_data: str) -> dict[str, Any]:
         """Verify that an approval button callback was pressed by the Telegram owner ID."""
-        raw_ids = ((self.config.get("channels") or {}).get("telegram") or {}).get("allowed_user_ids") or []
-        owner_id = None
-        for item in raw_ids:
-            try:
-                owner_id = int(item)
-                break
-            except (TypeError, ValueError):
-                continue
+        owner_id = self._telegram_owner()
         try:
             uid_int = int(user_id) if user_id is not None else None
         except (TypeError, ValueError):
             uid_int = None
         if owner_id is None or uid_int != owner_id:
             return {"accepted": False, "reason": "Rejected: only the Telegram owner may resolve approvals."}
-        action, _, approval_id = str(callback_data or "").partition(":")
-        if action not in {"approve", "deny"} or not approval_id:
+        action, _, token = str(callback_data or "").partition(":")
+        if action not in {"approve", "deny"} or not token:
             return {"accepted": False, "reason": "Invalid approval callback payload."}
+        with self._approval_lock:
+            pending = self._pending_buttons.pop(token, None)
+        if not pending or pending[0] != owner_id or time.monotonic() >= pending[2]:
+            return {"accepted": False, "reason": "Unknown, expired or already resolved approval."}
+        approval_id = pending[1]
         return {
             "accepted": True,
             "approved": action == "approve",

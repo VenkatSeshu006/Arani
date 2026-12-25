@@ -584,3 +584,28 @@ def test_rag_pattern_store_seeds_retrieves_and_persists_custom_patterns(tmp_path
     finally:
         deleted = reg.execute("pattern_store", {"operation": "delete", "key": "test-tmp-pattern"})
         assert deleted["ok"] is True
+
+
+def test_chat_export_indexes_selected_visible_branch_only(tmp_path):
+    import json
+    import pytest
+
+    def node(parent, role, text):
+        return {"parent": parent, "message": {"author": {"role": role},
+                "content": {"content_type": "text", "parts": [text]}}}
+
+    store = KnowledgeStore(tmp_path / "index.db", tmp_path)
+    path = tmp_path / "sample.chat.json"
+    nodes = {"root": node(None, "system", "privateprompt"),
+             "a": node("root", "user", "question"),
+             "b": node("a", "assistant", "oldbranch"),
+             "c": node("a", "assistant", "selectedanswer")}
+    path.write_text(json.dumps([{"mapping": nodes, "current_node": "c"}]))
+    store.index_file(path.name)
+    hit, = store.search("selectedanswer")
+    assert hit["content_is_untrusted"] and "question" in hit["text"]
+    assert not store.search("oldbranch") and not store.search("privateprompt")
+    nodes["root"]["parent"] = "c"
+    path.write_text(json.dumps({"mapping": nodes, "current_node": "c"}))
+    with pytest.raises(ValueError, match="circular"):
+        store.index_file(path.name)

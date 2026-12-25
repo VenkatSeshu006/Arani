@@ -16,6 +16,43 @@ from tools.data_analysis import WorkspaceDataTools
 from tools.filesystem import AraniFilesystem
 
 
+def _chat_export_text(raw: str) -> str:
+    """Read only the selected path through each exported conversation."""
+    data = json.loads(raw)
+    conversations = data if isinstance(data, list) else [data]
+    lines = []
+    for conversation in conversations:
+        if not isinstance(conversation, dict) or not isinstance(conversation.get("mapping"), dict):
+            raise ValueError("Expected a conversation with a message mapping.")
+        nodes = conversation["mapping"]
+        current = conversation.get("current_node")
+        if not current:
+            raise ValueError("Missing selected conversation branch.")
+        branch, seen = [], set()
+        while current is not None:
+            if not isinstance(current, str) or current in seen or not isinstance(nodes.get(current), dict):
+                raise ValueError("Broken or circular conversation branch.")
+            seen.add(current)
+            node = nodes[current]
+            current = node.get("parent")
+            message = node.get("message") or {}
+            role = (message.get("author") or {}).get("role")
+            if role not in ("user", "assistant") or (message.get("metadata") or {}).get("is_visually_hidden_from_conversation"):
+                continue
+            content = message.get("content") or {}
+            if content.get("content_type") not in ("text", "multimodal_text"):
+                continue
+            parts = content.get("parts")
+            if isinstance(parts, list):
+                text = " ".join(p for p in parts if isinstance(p, str)).strip()
+                if text:
+                    branch.append(f"{role}: {text}")
+        lines.extend(reversed(branch))
+    if not lines:
+        raise ValueError("No visible conversation text.")
+    return "\n".join(lines)
+
+
 class KnowledgeStore:
     """Persist bounded document chunks and search them locally with SQLite FTS5."""
 
@@ -212,7 +249,9 @@ class KnowledgeStore:
         return chunks
 
     def _extract_text(self, relative_path: str, suffix: str) -> tuple[str, bool]:
-        if suffix == ".docx":
+        if relative_path.casefold().endswith(".chat.json"):
+            result = {"text": _chat_export_text(self.filesystem.read_file(relative_path))}
+        elif suffix == ".docx":
             result = self.data_tools.extract_docx_text(relative_path)
         elif suffix == ".pdf":
             result = self.data_tools.extract_pdf_text(relative_path)

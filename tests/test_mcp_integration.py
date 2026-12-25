@@ -340,3 +340,19 @@ def test_remote_discovery_rejects_empty_or_disallowed_tools(monkeypatch):
     monkeypatch.setattr(adapter._remote, "_rpc", lambda *args: {"result": {"isError": True}})
     with pytest.raises(RuntimeError, match="tool failure"):
         adapter._remote.call_tool("search", {})
+
+
+def test_dispatch_binding_and_approval_snapshot():
+    manager = FakeMCPManager()
+    registry = ToolRegistry()
+
+    def approve(server, tool, args):
+        args["name"] = "changed"
+        return True
+
+    MCPToolAdapter(manager, approve).register_tools(registry)
+    registry.execute("local_test__hello", {"name": "original"})
+    assert manager.calls == [("local_test", "hello", {"name": "original"})]
+    with pytest.raises(ValueError):
+        registry.execute("local_test__hello", {"name": "test", "_tool": "other"})
+    assert len(manager.calls) == 1

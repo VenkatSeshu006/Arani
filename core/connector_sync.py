@@ -8,6 +8,7 @@ Logs every connector sync outcome/failure to `Telemetry/`.
 from __future__ import annotations
 
 import os
+from email.utils import parseaddr
 from pathlib import Path
 from typing import Any
 
@@ -41,20 +42,17 @@ def _sync_email_replies(store: CRMStore, allow_network: bool) -> dict[str, Any]:
     }
     matched = 0
     for msg in res.get("messages") or []:
-        sender = str(msg.get("from") or "").lower()
-        subj = str(msg.get("subject") or "(no subject)")[:120]
-        for addr, contact in contacts.items():
-            if addr in sender:
-                existing = store.list_activities(contact_id=contact["contact_id"], limit=30)
-                if not any(subj in str(a.get("summary") or "") for a in existing):
-                    store.log_activity(
-                        contact_id=contact["contact_id"],
-                        kind="email_reply",
-                        direction="inbound",
-                        summary=f"Reply from {addr}: {subj}",
-                    )
-                    matched += 1
-                break
+        _, sender = parseaddr(str(msg.get("from") or ""))
+        addr = sender.strip().lower()
+        contact = contacts.get(addr)
+        if not contact:
+            continue
+        subject = " ".join(str(msg.get("subject") or "(no subject)").split())[:120]
+        message_id = str(msg.get("message_id") or "").strip()
+        summary = f"Reply from {addr}: {subject}"
+        key = message_id or f"{summary} {msg.get('date', '')}"
+        if store.record_incoming_reply(contact["contact_id"], summary, key):
+            matched += 1
     return {"connector": "email", "status": "ok", "pulled": matched, "pushed": 0, "note": "Outbound SMTP stays approval-gated."}
 
 

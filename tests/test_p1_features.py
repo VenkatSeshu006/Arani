@@ -6,7 +6,7 @@ Tests for P1 features added in the Beat-Both wave:
 - Docker sandbox backend (no-docker path)
 - Remote MCP client (import + API)
 - SkillCurator (import + background review)
-- arani_mcp_serve (import)
+- integrations.mcp.server (import)
 """
 
 import threading
@@ -224,14 +224,14 @@ def test_skill_curator_archives_old_skill(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# arani_mcp_serve (import smoke)
+# integrations.mcp.server (import smoke)
 # ---------------------------------------------------------------------------
 
 def test_arani_mcp_serve_importable():
     import importlib.util, sys
     spec = importlib.util.spec_from_file_location(
-        "arani_mcp_serve",
-        Path(__file__).resolve().parents[1] / "arani_mcp_serve.py",
+        "integrations.mcp.server",
+        Path(__file__).resolve().parents[1] / "integrations" / "mcp" / "server.py",
     )
     mod = importlib.util.module_from_spec(spec)
     # Just loading the module (not running main) must not raise

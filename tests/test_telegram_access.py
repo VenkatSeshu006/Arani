@@ -71,6 +71,7 @@ def test_approval_button_pressed_by_non_owner_is_rejected(monkeypatch, tmp_path)
         {"update_id": 2, "callback_query": {"from": {"id": 1001}, "message": {"chat": {"id": 1001}}, "data": "approve:apr-1"}},
     ])
     daemon._poll_once()
+    daemon._poll_once()
     assert calls == [("telegram_callback", "1001", "approve:apr-1")]
 
     hub = AraniGatewayHub(
@@ -78,7 +79,7 @@ def test_approval_button_pressed_by_non_owner_is_rejected(monkeypatch, tmp_path)
         config={"model": {"chat_model": "d", "task_model": "d", "name": "d"}, "channels": {"telegram": {"allowed_user_ids": [1001, 2002]}}},
     )
     assert hub.handle_approval_callback(2002, "approve:apr-1")["accepted"] is False
-    assert hub.handle_approval_callback(1001, "approve:apr-1")["approved"] is True
+    assert not hub.handle_approval_callback(1001, "approve:apr-1")["accepted"]
 
 
 def test_group_chat_accepts_allowed_user_and_rejects_other_in_same_group(monkeypatch):

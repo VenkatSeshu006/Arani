@@ -70,6 +70,33 @@ class SchedulerStore:
             ).fetchall()
         return [ScheduledJob.from_dict(json.loads(row["data"])) for row in rows]
 
+    def pending_reminders(self, channel, target, *, timers_only=False, cancel_prefix=None):
+        """Select within one delivery identity and cancel only a unique pending match."""
+        if not target and channel != "cli":
+            return []
+        with self._connect() as conn:
+            if cancel_prefix is not None:
+                conn.execute("BEGIN IMMEDIATE")
+            matches = []
+            for row in conn.execute("SELECT data FROM scheduled_jobs"):
+                data = json.loads(row["data"])
+                meta = data.get("metadata") or {}
+                if (data.get("status") != "pending" or not data.get("enabled")
+                        or meta.get("payload_type") != "reminder"
+                        or meta.get("delivery_channel") != channel
+                        or meta.get("delivery_target") != target
+                        or (timers_only and not meta.get("timer"))
+                        or not data["job_id"].startswith(cancel_prefix or "")):
+                    continue
+                matches.append(ScheduledJob.from_dict(data))
+            if cancel_prefix is not None and len(matches) == 1:
+                job = matches[0]
+                job.update_status("cancelled")
+                job.enabled = False
+                conn.execute("UPDATE scheduled_jobs SET data = ? WHERE job_id = ?",
+                             (json.dumps(job.to_dict()), job.job_id))
+            return sorted(matches, key=lambda job: job.next_run or job.run_at or "")
+
     def delete_job(self, job_id):
         with self._connect() as conn:
             cursor = conn.execute(

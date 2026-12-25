@@ -1,0 +1,221 @@
+Reference path,Bytes,Text lines,Test markers,Candidate Arani area,Keyword hits
+.gitattributes,71,5,0,README.md,
+.github/ISSUE_TEMPLATE/bug.yml,1211,42,0,README.md,private local offline
+.github/ISSUE_TEMPLATE/config.yml,193,5,0,README.md,private
+.github/ISSUE_TEMPLATE/idea.yml,275,10,0,README.md,
+.github/SECURITY.md,380,5,0,core/arani_approval.py,limit
+.github/pull_request_template.md,123,6,0,README.md,
+.github/workflows/build.yml,593,16,0,core/planner.py,permission
+.gitignore,126,15,0,README.md,cache
+CHANGELOG.md,793,15,0,README.md,offline permission
+CONTRIBUTING.md,1362,27,0,README.md,private permission
+Directory.Build.props,746,19,0,tools/package_release.py,
+LICENSE,1075,21,0,README.md,limit permission
+NOTICE.md,1420,18,0,README.md,approve owner permission
+README.md,7158,122,0,README.md,undo resume private limit local offline silence deadline permission
+Start ITACHI.cmd,352,6,0,README.md,pause
+assets/cues.json,330,6,0,ui,
+assets/fonts/Anek-OFL.txt,4379,93,0,ui,limit permission
+assets/fonts/Anek.ttf,2190532,,0,ui,
+assets/fonts/Oxanium-OFL.txt,4385,93,0,ui,limit permission
+assets/fonts/Oxanium.ttf,43108,,0,ui,
+assets/itachi.ico,111129,,0,ui,
+assets/sounds/agent.wav,115244,,0,ui,
+assets/sounds/close.wav,192044,,0,ui,
+assets/sounds/deepen.wav,614444,,0,ui,
+assets/sounds/dismiss.wav,67244,,0,ui,
+assets/sounds/done.wav,192044,,0,ui,
+assets/sounds/error.wav,192044,,0,ui,
+assets/sounds/heard.wav,76844,,0,ui,
+assets/sounds/listen.wav,96044,,0,ui,
+assets/sounds/open.wav,211244,,0,ui,
+assets/sounds/reveal.wav,153644,,0,ui,
+assets/sounds/shutdown.wav,499244,,0,ui,
+assets/sounds/start.wav,86444,,0,ui,
+assets/sounds/tick.wav,23084,,0,ui,
+assets/sounds/v2/activate.wav,342040,,0,ui,
+assets/sounds/v2/advanced.wav,1275616,,0,ui,
+assets/sounds/v2/cursor.wav,26424,,0,ui,
+assets/sounds/v2/dismiss.wav,164668,,0,ui,
+assets/sounds/v2/done.wav,343700,,0,ui,
+assets/sounds/v2/lattice.wav,557580,,0,ui,
+assets/sounds/v2/listen.wav,206464,,0,ui,
+assets/sounds/v2/panel.wav,288168,,0,ui,
+assets/sounds/v2/relax.wav,386400,,0,ui,
+assets/sounds/v2/research.wav,366832,,0,tools/research_workflow.py,
+assets/sounds/v2/reveal.wav,360060,,0,ui,
+assets/sounds/v2/shift.wav,453060,,0,ui,
+assets/sounds/v2/shutdown.wav,584628,,0,ui,
+assets/sounds/v2/startup.wav,970372,,0,ui,
+assets/sounds/v2/task.wav,244880,,0,ui,
+assets/sounds/v2/tick.wav,114928,,0,ui,
+assets/sounds/v2/wake.wav,228168,,0,ui,
+assets/sounds/v2/warning.wav,227112,,0,ui,
+assets/sounds/wake.wav,806444,,0,ui,
+assets/sounds/warn.wav,192044,,0,ui,
+cloud/app/anek.ttf,2190532,,0,integrations/channels/daemon.py,
+cloud/app/app.css,2543,25,0,integrations/channels/daemon.py,
+cloud/app/app.js,4338,44,0,integrations/channels/daemon.py,local offline
+cloud/app/box.js,1512,15,0,integrations/channels/daemon.py,
+cloud/app/icon.svg,895,1,0,integrations/channels/daemon.py,
+cloud/app/index.html,1011,25,0,integrations/channels/daemon.py,
+cloud/app/manifest.webmanifest,239,1,0,integrations/channels/daemon.py,
+cloud/app/sw.js,856,5,0,integrations/channels/daemon.py,cache
+cloud/schema.sql,230,2,0,integrations/channels/daemon.py,
+cloud/serve.mjs,2171,12,0,integrations/channels/daemon.py,resume local
+cloud/worker.js,4619,58,0,integrations/channels/daemon.py,limit permission cache
+cloud/wrangler.toml,448,16,0,integrations/channels/daemon.py,
+docs/ARCHITECTURE.md,4206,62,0,README.md,owner private local fallback offline permission
+docs/DESIGN_SYSTEM.md,3725,69,0,ui,interrupt recording
+docs/INTEGRATIONS.md,4501,89,0,README.md,private limit local deadline
+docs/SECURITY.md,6002,81,0,core/arani_approval.py,undo pause resume private limit local offline permission restart
+docs/THIRD_PARTY_LICENSES.md,3052,59,0,README.md,local offline recording
+docs/images/cockpit.jpg,225106,,0,README.md,
+docs/images/deep-focus.jpg,243265,,0,README.md,
+docs/images/first-steps.jpg,87047,,0,README.md,
+docs/images/research.jpg,201832,,0,tools/research_workflow.py,
+extension/background.js,1309,15,0,tools/research_workflow.py,timeout
+extension/manifest.json,406,9,0,tools/research_workflow.py,permission
+extension/read.js,1592,14,0,tools/research_workflow.py,
+itachi.root,0,0,0,README.md,
+nuget.config,262,5,0,README.md,
+run.sh,555,6,0,tools/package_release.py,
+scripts/get-models.sh,2242,38,0,tools/package_release.py,retry resume local
+scripts/hear.py,1417,21,0,tools/speech.py,
+scripts/icon.py,1511,14,0,tools/package_release.py,
+scripts/package.ps1,3932,21,0,tools/package_release.py,
+scripts/score.py,16304,178,0,tools/package_release.py,recording
+setup.ps1,3989,31,0,tools/package_release.py,local offline silence
+src/Itachi.Cli/Itachi.Cli.csproj,277,4,0,tools/package_release.py,
+src/Itachi.Cli/Mcp.cs,3081,37,0,integrations/mcp/server.py,timeout owner
+src/Itachi.Cli/Program.cs,3170,26,0,core/gateway.py,timeout pause resume approve limit
+src/Itachi.Control/Itachi.Control.csproj,607,15,0,tools/package_release.py,
+src/Itachi.Control/Kit.cs,10162,92,0,core/gateway.py,
+src/Itachi.Control/Program.cs,22777,155,0,core/gateway.py,timeout undo pause owner limit local fallback offline interrupt silence deadline permission cache
+src/Itachi.Control/Setup.cs,17298,116,0,tools/package_release.py,timeout pause resume approve private limit local offline recording permission
+src/Itachi.Core/Basics.cs,3675,67,0,core/gateway.py,approve owner local
+src/Itachi.Core/Guardian/Guardian.cs,16115,194,0,core/arani_approval.py,cancel undo pause resume approve owner private limit expired interrupt evidence permission restart
+src/Itachi.Core/Itachi.Core.csproj,140,3,0,tools/package_release.py,
+src/Itachi.Core/Mind/Awareness.cs,13924,148,0,core/frontdoor.py,pause owner private local interrupt recording
+src/Itachi.Core/Mind/Briefing.cs,7189,92,0,core/frontdoor.py,undo local deadline
+src/Itachi.Core/Mind/Daily.cs,29118,146,0,core/frontdoor.py,cancel undo pause resume private recording restart
+src/Itachi.Core/Mind/Described.cs,7106,59,0,core/frontdoor.py,resume private recording
+src/Itachi.Core/Mind/Intents.cs,25636,200,0,core/frontdoor.py,cancel undo pause resume approve owner private local silence recording permission
+src/Itachi.Core/Mind/Scene.cs,7632,78,0,core/frontdoor.py,limit cache
+src/Itachi.Core/Mind/Sight.cs,13197,95,0,tools/desktop_tools.py,pause approve owner private recording
+src/Itachi.Core/Planning/Planner.cs,17208,236,0,core/planner.py,approve owner local deadline evidence
+src/Itachi.Core/Planning/Work.cs,12929,158,0,core/planner.py,owner limit recording deadline evidence
+src/Itachi.Core/Sound/Synth.cs,10873,139,0,ui,
+src/Itachi.Core/Store/Db.cs,9718,154,0,core/scheduler/store.py,timeout local deadline evidence cache rollback
+src/Itachi.Core/Store/Events.cs,4120,63,0,core/scheduler/store.py,retry owner limit fallback
+src/Itachi.Core/Store/Memory.cs,9459,141,0,memory/manager.py,owner private limit deadline stale
+src/Itachi.Core/Wire/Pipe.cs,7555,155,0,core/gateway.py,cancel local restart
+src/Itachi.Hands/Daily.cs,12656,111,0,tools/desktop_tools.py,cancel undo owner restart
+src/Itachi.Hands/Eyes.cs,10777,148,0,tools/desktop_tools.py,cancel consent recording
+src/Itachi.Hands/Hands.cs,27290,312,0,tools/desktop_tools.py,cancel timeout pause owner private limit consent evidence cache
+src/Itachi.Hands/Itachi.Hands.csproj,305,9,0,tools/desktop_tools.py,
+src/Itachi.Hands/Sight.cs,19570,202,0,tools/desktop_tools.py,cancel timeout owner evidence cache
+src/Itachi.Hands/Win.cs,11279,175,0,tools/desktop_tools.py,cancel owner
+src/Itachi.Service/Around.cs,10874,108,0,core/gateway.py,cancel owner private recording cache restart
+src/Itachi.Service/Assistant.cs,63255,458,0,core/frontdoor.py,cancel timeout undo pause resume approve owner private limit local interrupt silence recording deadline permission restart stale
+src/Itachi.Service/Basics.cs,8336,97,0,core/gateway.py,cancel timeout retry owner private budget limit local permission
+src/Itachi.Service/Brain.cs,16214,182,0,core/llm.py,cancel timeout owner private local recording cache restart
+src/Itachi.Service/Bunzip.cs,7703,107,0,core/gateway.py,limit
+src/Itachi.Service/Chats.cs,9639,101,0,memory/manager.py,owner limit local
+src/Itachi.Service/Cloud.cs,14002,128,0,core/llm.py,cancel timeout owner private limit
+src/Itachi.Service/Connect/Connectors.cs,8239,114,0,core/oauth_connect.py,cancel timeout retry owner limit expired permission
+src/Itachi.Service/Connect/Gmail.cs,14871,138,0,core/oauth_connect.py,cancel pause approve owner private local deadline
+src/Itachi.Service/Connect/Google.cs,18354,189,0,core/oauth_connect.py,cancel owner consent local offline deadline permission
+src/Itachi.Service/Connect/Phone.cs,8306,85,0,integrations/channels/daemon.py,cancel owner local
+src/Itachi.Service/Daily.cs,36032,289,0,core/gateway.py,cancel undo pause resume owner local silence recording restart
+src/Itachi.Service/Explain.cs,5016,52,0,tools/research_workflow.py,cancel pause resume
+src/Itachi.Service/Itachi.Service.csproj,899,19,0,tools/package_release.py,
+src/Itachi.Service/Kernel.cs,8037,118,0,core/gateway.py,cancel pause owner local offline interrupt
+src/Itachi.Service/Knowledge.cs,9333,107,0,tools/research_workflow.py,cancel private limit
+src/Itachi.Service/Media.cs,8457,73,0,tools/media_control.py,cancel pause local silence recording
+src/Itachi.Service/Parts.cs,12380,136,0,core/gateway.py,cancel timeout owner local offline
+src/Itachi.Service/Program.cs,21164,172,0,core/gateway.py,cancel undo pause resume approve owner limit local interrupt silence recording restart
+src/Itachi.Service/Reminders.cs,3156,36,0,core/frontdoor.py,cancel recording
+src/Itachi.Service/Research.cs,16119,102,0,tools/research_workflow.py,cancel timeout local evidence
+src/Itachi.Service/Sight.cs,9560,89,0,tools/desktop_tools.py,cancel owner private recording
+src/Itachi.Service/Subtitles.cs,5285,59,0,tools/media_control.py,cancel recording
+src/Itachi.Service/Tools.cs,30044,164,0,core/gateway.py,cancel undo pause resume owner private local deadline
+src/Itachi.Service/Topic.cs,19321,183,0,tools/research_workflow.py,cancel limit
+src/Itachi.Service/Voice/Audio.cs,12912,139,0,tools/speech.py,cancel private limit interrupt
+src/Itachi.Service/Voice/Conversation.cs,32722,315,0,tools/speech.py,cancel undo pause resume approve owner private duplicate local fallback offline interrupt recording permission
+src/Itachi.Service/Voice/Live.cs,10518,106,0,tools/speech.py,cancel resume private interrupt silence stale
+src/Itachi.Service/Voice/Phonemes.cs,25721,201,0,tools/speech.py,owner
+src/Itachi.Service/Voice/Speech.cs,18588,201,0,tools/speech.py,cancel timeout pause resume owner private local fallback offline silence
+src/Itachi.Service/Workflows.cs,7459,77,0,core/planner.py,pause owner private local silence recording
+src/Itachi.Setup/Setup.cs,16993,177,0,tools/package_release.py,cancel local interrupt
+src/Itachi.Setup/app.manifest,914,7,0,tools/package_release.py,
+src/Itachi.Shell/Ambient.cs,6093,84,0,ui,pause private
+src/Itachi.Shell/App.cs,14544,215,0,ui,pause approve owner local restart
+src/Itachi.Shell/Interop/Native.cs,9272,134,0,ui,
+src/Itachi.Shell/Itachi.Shell.csproj,717,16,0,ui,
+src/Itachi.Shell/Line.cs,7346,104,0,ui,private
+src/Itachi.Shell/Log.cs,1215,15,0,ui,
+src/Itachi.Shell/Pointer.cs,7975,106,0,ui,owner
+src/Itachi.Shell/Preview.cs,4591,72,0,ui,owner
+src/Itachi.Shell/Program.cs,632,18,0,ui,
+src/Itachi.Shell/Render/Aperture.cs,10758,177,0,ui,owner private recording
+src/Itachi.Shell/Render/Aperture.hlsl,5309,80,0,ui,
+src/Itachi.Shell/Render/Gpu.cs,3339,76,0,ui,
+src/Itachi.Shell/Render/OverlayWindow.cs,3324,67,0,ui,private
+src/Itachi.Shell/Render/SceneView.cs,12180,184,0,ui,approve local
+src/Itachi.Shell/Render/Stage.cs,10859,177,0,ui,
+src/Itachi.Shell/Render/Type.cs,3726,77,0,ui,cache
+src/Itachi.Shell/Sounds.cs,3210,66,0,ui,
+src/Itachi.Shell/app.manifest,791,7,0,ui,
+src/Itachi.Spatial/Acts.cs,27318,253,0,tools/desktop_tools.py,approve owner limit recording
+src/Itachi.Spatial/App.cs,28833,346,0,tools/desktop_tools.py,timeout undo approve local
+src/Itachi.Spatial/Engine.cs,19069,171,0,tools/desktop_tools.py,owner local
+src/Itachi.Spatial/Fx.hlsl,26429,245,0,tools/desktop_tools.py,owner
+src/Itachi.Spatial/Hud.cs,29394,264,0,tools/desktop_tools.py,owner
+src/Itachi.Spatial/Itachi.Spatial.csproj,1028,20,0,tools/desktop_tools.py,
+src/Itachi.Spatial/Kinds.cs,22964,222,0,tools/desktop_tools.py,approve private local
+src/Itachi.Spatial/Log.cs,1605,24,0,tools/desktop_tools.py,
+src/Itachi.Spatial/Motion.cs,3648,47,0,tools/desktop_tools.py,
+src/Itachi.Spatial/Oculus.cs,13281,106,0,tools/desktop_tools.py,owner private
+src/Itachi.Spatial/Panel.cs,10334,76,0,tools/desktop_tools.py,
+src/Itachi.Spatial/Score.cs,3149,38,0,tools/desktop_tools.py,owner recording
+src/Itachi.Spatial/Screen.cs,1008,18,0,tools/desktop_tools.py,owner
+src/Itachi.Spatial/Sense.cs,6823,57,0,tools/desktop_tools.py,
+src/Itachi.Spatial/Typing.cs,9194,110,0,tools/desktop_tools.py,owner
+src/Itachi.Spatial/Words.cs,10208,96,0,tools/desktop_tools.py,cache
+src/Itachi.Spatial/app.manifest,791,7,0,tools/desktop_tools.py,
+test.sh,367,3,0,tools/package_release.py,
+tests/Itachi.Live/Itachi.Live.csproj,352,10,0,tools/package_release.py,
+tests/Itachi.Live/Program.cs,13302,95,0,core/gateway.py,cancel owner duplicate recording evidence
+tests/Itachi.MindLab/Itachi.MindLab.csproj,210,4,0,tools/package_release.py,
+tests/Itachi.MindLab/Program.cs,7705,50,0,core/frontdoor.py,approve owner budget local deadline
+tests/Itachi.Practice/Itachi.Practice.csproj,195,7,0,tools/package_release.py,
+tests/Itachi.Practice/Program.cs,2632,35,0,core/gateway.py,duplicate
+tests/Itachi.Tests/ChatTests.cs,4480,37,4,memory/manager.py,owner private local
+tests/Itachi.Tests/CommandTests.cs,11100,74,7,core/frontdoor.py,cancel undo pause owner budget recording
+tests/Itachi.Tests/ConnectorTests.cs,15995,132,16,core/oauth_connect.py,owner private limit expired local deadline
+tests/Itachi.Tests/CoreTests.cs,23622,340,32,core/gateway.py,cancel pause resume approve owner duplicate local interrupt recording deadline evidence permission restart
+tests/Itachi.Tests/DailyTests.cs,17200,166,22,core/frontdoor.py,cancel undo pause owner local recording permission restart
+tests/Itachi.Tests/ExplainerTests.cs,8055,77,7,tools/research_workflow.py,pause local
+tests/Itachi.Tests/Itachi.Tests.csproj,552,11,0,tools/package_release.py,
+tests/Itachi.Tests/LiveVoiceTests.cs,16522,158,19,tools/speech.py,resume approve owner private limit local interrupt silence
+tests/Itachi.Tests/MediaTests.cs,6355,59,6,tools/media_control.py,cancel pause owner local silence recording
+tests/Itachi.Tests/PhoneTests.cs,6145,53,4,integrations/channels/daemon.py,local
+tests/Itachi.Tests/PublicTests.cs,13464,127,15,core/llm.py,owner private limit local
+tests/Itachi.Tests/ServiceTests.cs,13937,140,21,core/gateway.py,cancel undo approve owner private budget local interrupt silence restart
+tests/Itachi.Tests/SightTests.cs,13396,144,16,tools/desktop_tools.py,pause resume approve owner budget local recording
+tests/Itachi.VoiceLab/Calling.cs,5739,35,0,tools/speech.py,owner local
+tests/Itachi.VoiceLab/Devices.cs,1119,10,0,tools/speech.py,cancel interrupt silence restart
+tests/Itachi.VoiceLab/Hearing.cs,5798,32,0,tools/speech.py,owner local
+tests/Itachi.VoiceLab/Itachi.VoiceLab.csproj,210,4,0,tools/speech.py,
+tests/Itachi.VoiceLab/Program.cs,2623,26,0,tools/speech.py,offline
+tests/Itachi.VoiceLab/Spell.cs,2086,16,0,tools/speech.py,owner local
+tests/Itachi.VoiceLab/Subs.cs,604,7,0,tools/speech.py,
+tests/Itachi.VoiceLab/Talking.cs,5168,26,0,tools/speech.py,owner private limit local interrupt silence recording
+tests/Itachi.VoiceLab/Topics.cs,1374,18,0,tools/speech.py,restart
+tests/data/audition.txt,552,3,0,tools/speech.py,recording
+tests/data/voice-lines.txt,1027,7,0,tools/speech.py,recording
+tests/extension-read.mjs,3388,21,0,tools/research_workflow.py,timeout
+tests/phone-offline.mjs,3217,21,0,integrations/channels/daemon.py,timeout local offline
+tests/phone.mjs,728,5,0,integrations/channels/daemon.py,
+tests/soak.ps1,1917,13,0,core/gateway.py,owner private

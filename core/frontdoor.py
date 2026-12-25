@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -27,11 +27,11 @@ _CAPABILITY_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _REMINDER_PATTERN = re.compile(
-    r"^\s*(?:(?:can|could|would|will)\s+you\s+|please\s+)*remind\s+me\s+(?P<when>.+?)\s+to\s+(?P<task>.+?)\s*[.!?]*$",
+    r"^\s*(?:(?:can|could|would|will)\s+you\s+|please\s+)*remind\s+me\s+(?P<when>(?!to\b).+?)\s+to\s+(?P<task>.+?)\s*[.!?]*$",
     re.IGNORECASE,
 )
 _REMINDER_ALT_PATTERN = re.compile(
-    r"^\s*(?:(?:can|could|would|will)\s+you\s+|please\s+)*remind\s+me\s+to\s+(?P<task>.+?)\s+(?P<when>(?:in\s+\d+\s+\w+|tomorrow(?:\s+.+?)?|every\s+.+|daily(?:\s+at\s+\S+)?|weekly|monthly))\s*[.!?]*$",
+    r"^\s*(?:(?:can|could|would|will)\s+you\s+|please\s+)*remind\s+me\s+to\s+(?P<task>.+?)\s+(?P<when>(?:(?:today\s+)?at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?|in\s+\d+\s*\w+|tomorrow(?:\s+.+?)?|every\s+.+|daily(?:\s+at\s+\S+)?|weekly|monthly))\s*[.!?]*$",
     re.IGNORECASE,
 )
 _WEB_HINT_PATTERN = re.compile(
@@ -42,9 +42,11 @@ _WEB_HINT_PATTERN = re.compile(
     r"\b(?:search\s+(?:for|about|up|online|the\s+web)|web\s+search|latest|news|look\s+up)\b)",
     re.IGNORECASE,
 )
-_CLOCK_TIME_PATTERN = re.compile(
-    r"(?:\d{1,2}:\d{2}|\d{1,2}\s*(?:am|pm)\b|\b(?:morning|afternoon|evening|night|hourly)\b|\bin\s+\d+|\bevery\s+\d+|\*/\d+)",
-    re.IGNORECASE,
+_DURATION = r"\d+\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|[smh])"
+_TIMER_PATTERN = re.compile(
+    r"(?:please\s+)?(?:(?:set|start)\s+(?:a\s+)?)?"
+    rf"(?:timer\s+for\s+({_DURATION})|({_DURATION})\s+(?:ka\s+)?timer(?:\s+lagao)?)[.!?]*",
+    re.I,
 )
 
 TELEGRAM_CHUNK_LIMIT = 3500
@@ -879,10 +881,21 @@ def _create_reminder_job(
     user_str: str,
     arani_root: Path,
     now: datetime | None,
+    *, timer: bool = False,
 ) -> dict[str, Any]:
-    parsed = parse_natural_schedule(when_str, now=now)
-    defaulted_0900 = not bool(_CLOCK_TIME_PATTERN.search(when_str)) and parsed.get("run_at") is not None
-    store = SchedulerStore(arani_root / "data" / "arani_scheduler.sqlite3")
+    try:
+        parsed = parse_natural_schedule(when_str, now=now)
+        if parsed.get("interval_seconds") and not parsed.get("run_at"):
+            start = now or datetime.now(timezone.utc)
+            first = start + timedelta(seconds=parsed["interval_seconds"])
+            parsed["run_at"] = first.astimezone(timezone.utc).isoformat()
+    except (ValueError, OverflowError):
+        return {"intent": "REMINDER", "status": "needs_review",
+                "answer": "No reminder saved. Try a future time like 'at 6 pm' or 'in 15 minutes'."}
+    defaulted_0900 = when_str.lower() in {
+        "tomorrow", "daily", "weekly", "monthly", "every day", "every week", "every month"
+    }
+    store = SchedulerStore(arani_root / "data" / "arani_scheduler.db")
     job = ScheduledJob(
         name=f"Reminder: {rem_task[:48]}",
         task=rem_task,
@@ -893,6 +906,7 @@ def _create_reminder_job(
         next_run=parsed.get("run_at"),
         metadata={
             "payload_type": "reminder",
+            "timer": timer,
             "delivery_channel": clean_channel,
             "delivery_target": user_str or None,
         },
@@ -900,9 +914,12 @@ def _create_reminder_job(
     store.save_job(job)
     run_at_iso = parsed.get("run_at")
     if run_at_iso:
-        local_dt = datetime.fromisoformat(run_at_iso).astimezone().strftime("%Y-%m-%d %H:%M")
+        due = datetime.fromisoformat(run_at_iso).astimezone(now.tzinfo if now else None)
+        local_dt = due.strftime("%Y-%m-%d %H:%M:%S" if due.second else "%Y-%m-%d %H:%M")
     else:
         local_dt = parsed.get("cron_label", when_str)
+    if parsed["schedule_type"] != "once":
+        local_dt += f" ({parsed['cron_label']})"
     note = " (no time given, defaulted to 09:00)" if defaulted_0900 else ""
     return {
         "intent": "REMINDER",
@@ -931,7 +948,8 @@ def _literal_answer(text: str) -> str | None:
         fields = list(re.finditer(pattern, text[:ask.start()], re.I))
         if len(fields) == 1 and fields[0].end() == ask.start():
             return fields[0][1]
-    return None
+    from core.exact_answers import exact_answer
+    return exact_answer(text)[1]
 
 
 def build_conversational_system_prompt(
@@ -1543,6 +1561,41 @@ def handle_message(
             return _finish(reply, 5)
 
     # Lane 4: Reminders — nl_cron + SchedulerStore, no LLM.
+    control = re.fullmatch(
+        r"(?:(?:list|show) (?:my )?(timers|reminders)|what (timers|reminders) do i have"
+        r"|cancel (?:the |my )?(timer|reminder)(?: ([a-f0-9]{8}))?)[.?!]?", clean_text.lower()
+    )
+    if control:
+        listing, question, cancel, short_id = control.groups()
+        kind = (listing or question or cancel).rstrip("s")
+        store = SchedulerStore(Path(arani_root) / "data" / "arani_scheduler.db")
+        jobs = store.pending_reminders(
+            clean_channel, user_str or None, timers_only=kind == "timer",
+            cancel_prefix=(short_id or "") if cancel else None,
+        )
+        if not jobs:
+            answer = f"No matching pending {kind}s."
+        elif cancel and len(jobs) == 1:
+            answer = f"Cancelled {kind} {jobs[0].job_id[:8]}."
+        else:
+            lines = [f"Use 'cancel {kind} ID' to choose one." if cancel else f"Pending {kind}s"]
+            for job in jobs[:25]:
+                stamp = job.next_run or job.run_at
+                due = datetime.fromisoformat(stamp).astimezone(now.tzinfo if now else None) if stamp else None
+                label = due.strftime("%Y-%m-%d %H:%M:%S") if due else "recurring"
+                lines.append(f"{job.job_id[:8]}  {label}  {' '.join(job.task.split())[:80]}")
+            if len(jobs) > 25:
+                lines.append(f"{len(jobs) - 25} more pending.")
+            answer = "\n".join(lines)
+        return _finish({"intent": "REMINDER", "status": "needs_review" if cancel and len(jobs) != 1
+                        else "completed", "answer": answer}, 4)
+
+    timer = _TIMER_PATTERN.fullmatch(clean_text)
+    if timer:
+        duration = timer.group(1) or timer.group(2)
+        return _finish(_create_reminder_job(
+            f"in {duration}", f"{duration} timer finished", clean_channel, user_str, Path(arani_root), now, timer=True,
+        ), 4)
     rem_match = _REMINDER_PATTERN.match(clean_text) or _REMINDER_ALT_PATTERN.match(clean_text)
     if rem_match:
         return _finish(
@@ -1556,6 +1609,10 @@ def handle_message(
             ),
             4,
         )
+
+    if re.match(r"^(?:please\s+)?remind me(?:\s|$)", clean_text, re.I):
+        return _finish({"intent": "REMINDER", "status": "needs_review",
+                        "answer": "What time and message should I use? Try 'remind me at 5 pm to call Alex'."}, 4)
 
     def fast_search(query):
         security = config.get("security") or {}

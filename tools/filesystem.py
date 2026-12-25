@@ -5,6 +5,8 @@ Restricted to Arani's designated project workspace.
 """
 
 from itertools import islice
+import re
+from difflib import SequenceMatcher
 from pathlib import Path
 from io import BytesIO, TextIOWrapper
 
@@ -43,6 +45,45 @@ class AraniFilesystem:
             )
 
         return target
+
+    def find_workspace_files(self, query: str, relative_path: str = ".") -> dict:
+        """Rank visible filenames without reading their contents or following links."""
+        root = self._resolve(relative_path)
+        if not root.is_dir():
+            raise NotADirectoryError(relative_path)
+        aliases = {"spreadsheet": {"xlsx", "xls", "csv", "ods"}, "document": {"docx", "pdf", "odt"},
+                   "presentation": {"pptx", "odp"}, "image": {"jpg", "jpeg", "png", "webp"}}
+        terms = set(re.findall(r"\w+", query.casefold().replace("_", " "))) - {
+            "the", "a", "my", "file", "called", "named", "in", "folder", "from"}
+        types = set().union(*(aliases[word] for word in terms & aliases.keys()))
+        terms -= aliases.keys()
+        if not types and not terms:
+            raise ValueError("Include a filename, keyword or file type.")
+        ranked = []
+        seen = 0
+        for directory, dirs, names in root.walk():
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in {"node_modules", "__pycache__"}
+                             and not (directory/d).is_junction() and not (directory/d).is_symlink())
+            for name in sorted(names):
+                seen += 1
+                if seen > 5000:
+                    break
+                path = directory / name
+                if (name.startswith(".") or path.is_symlink() or not path.is_file()
+                        or not path.resolve().is_relative_to(root)
+                        or (types and path.suffix.lower()[1:] not in types)):
+                    continue
+                relative = path.relative_to(self.workspace_root).as_posix()
+                words = re.findall(r"\w+", relative.casefold().replace("_", " "))
+                scores = [max((1 if term == word else SequenceMatcher(None, term, word).ratio()
+                               if len(term) >= 4 else 0 for word in words), default=0) for term in terms]
+                if min(scores, default=1) >= .75:
+                    ranked.append((sum(scores), relative))
+            if seen > 5000:
+                break
+        ranked.sort(key=lambda pair: (-pair[0], pair[1]))
+        return {"matches": [path for _, path in ranked[:10]], "truncated": seen > 5000 or len(ranked) > 10,
+                "ambiguous": seen > 5000 or (len(ranked) > 1 and ranked[0][0] == ranked[1][0])}
 
     def not_found(self, relative_path: str) -> FileNotFoundError:
         """Return a FileNotFoundError with up to 5 filename matches or 15 top-level entries."""

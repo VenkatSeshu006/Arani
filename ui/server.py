@@ -1020,25 +1020,27 @@ async def schedule_natural(request: Request) -> Response:
     payload = await request.json()
     expression = str(payload.get("expression", "")).strip().lower()
     task = str(payload.get("task", "")).strip()
-    match = re.search(r"every\s+(\d+)\s+(second|minute|hour)", expression)
-    if not match or not task:
+    from core.scheduler.nl_cron import parse_natural_schedule
+    try:
+        parsed = parse_natural_schedule(expression)
+        interval = parsed.get("interval_seconds")
+        if not task or not interval:
+            raise ValueError("An interval and task are required.")
+        first = parsed.get("run_at") or (datetime.now(timezone.utc) + timedelta(seconds=interval)).isoformat()
+    except (ValueError, OverflowError):
         return JSONResponse({"detail": "Unsupported schedule expression."}, status_code=400)
-    amount = int(match.group(1))
-    unit = match.group(2)
-    interval = amount * (1 if unit == "second" else 60 if unit == "minute" else 3600)
-    now = datetime.now(timezone.utc)
     job = ScheduledJob(
         name=task[:140],
         task=task,
         schedule_type="interval",
         interval_seconds=interval,
-        run_at=now.isoformat(),
-        next_run=now.isoformat(),
+        run_at=first,
+        next_run=first,
     )
     store = _schedule_store()
     store.save_job(job)
     return JSONResponse({
-        "parsed": {"interval_seconds": interval, "next_run": now.isoformat()},
+        "parsed": {"interval_seconds": interval, "next_run": first},
         "job": job.to_dict(),
     }, status_code=201)
 

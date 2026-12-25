@@ -144,7 +144,7 @@ def test_lane4_reminders_nl_cron_defaults_0900_and_delivers_to_chat(tmp_path):
     assert "pay invoices" in res["answer"]
     assert spy.calls == []
 
-    jobs = SchedulerStore(tmp_path / "data" / "arani_scheduler.sqlite3").list_jobs()
+    jobs = SchedulerStore(tmp_path / "data" / "arani_scheduler.db").list_jobs()
     assert len(jobs) == 1
     assert jobs[0].metadata["delivery_channel"] == "telegram"
     assert jobs[0].metadata["delivery_target"] == "1001"
@@ -1020,3 +1020,98 @@ def test_weather_query_uses_saved_city_and_open_meteo_fallback(monkeypatch):
     assert res["status"] == "completed"
     assert "Hyderabad" in res["answer"]
     assert res["sources"]
+
+
+def test_timer_delivery_is_literal_once_after_restart(tmp_path, monkeypatch):
+    from datetime import timedelta
+    from core.scheduler.engine import SchedulerEngine
+
+    spy = _ChatSpyLLM()
+    now = datetime(2030, 1, 1, 15, 10, tzinfo=timezone.utc)
+    hub = _hub(tmp_path, llm=spy)
+    messages = []
+    monkeypatch.setattr("integrations.channels.daemon.deliver_cron_result",
+                        lambda *args, **kwargs: messages.append(args))
+    for text in ("set a timer for 10 minutes", "10 minute ka timer lagao",
+                 "remind me to go to bed at 7", "remind me at 3:20 pm to delete files"):
+        reply = handle_message(text, "telegram", 1001, hub=hub, now=now)
+        assert reply["lane"] == 4 and reply["status"] == "completed"
+        assert "defaulted" not in reply["answer"]
+    assert not spy.calls
+    store = SchedulerStore(tmp_path / "data" / "arani_scheduler.db")
+    calls = []
+    engine = SchedulerEngine(store, calls.append, clock=lambda: now)
+    assert not engine.run_pending()
+    now += timedelta(minutes=10)
+    assert len(engine.run_pending()) == 3
+    assert not engine.run_pending()
+    assert ("telegram", "1001", "Reminder: delete files") in messages
+    assert len(messages) == 3
+    now = now.replace(hour=19, minute=0)
+    assert len(engine.run_pending()) == 1
+    assert messages[-1] == ("telegram", "1001", "Reminder: go to bed")
+    assert not calls
+
+
+def test_bad_reminder_times_do_not_save(tmp_path):
+    hub = _hub(tmp_path)
+    now = datetime(2030, 1, 1, 15, 10, tzinfo=timezone.utc)
+    for text in ("remind me to send a message", "start a 0 second timer", "remind me today at 1 pm to eat",
+                 "remind me tomorrow at 13 pm to eat", "remind me at 25:00 to eat"):
+        reply = handle_message(text, "telegram", 1001, hub=hub, now=now)
+        assert reply["status"] == "needs_review"
+    assert not SchedulerStore(tmp_path / "data" / "arani_scheduler.db").list_jobs()
+
+
+def test_timer_controls_scope_and_ambiguity(tmp_path):
+    hub = _hub(tmp_path)
+    def ask(text, user=1, channel="telegram"):
+        return handle_message(text, channel, user, hub=hub)["answer"]
+
+    ask("start a 2 minute timer")
+    ask("start a 5 minute timer")
+    ask("remind me in 1 hour to stretch")
+    listed = ask("list my timers")
+    assert "stretch" not in listed and "2 minute" in listed
+    assert "stretch" in ask("what reminders do I have?")
+    assert "No matching" in ask("show timers", 2)
+    assert "No matching" in ask("show timers", channel="cli")
+    assert "choose one" in ask("cancel the timer")
+    key = listed.splitlines()[1].split()[0]
+    assert "No matching" in ask("cancel timer " + key, 2)
+    assert "Cancelled" in ask("cancel timer " + key)
+    assert "2 minute" not in ask("list timers")
+    assert "Cancelled" in ask("cancel my timer")
+    assert "stretch" in ask("list reminders")
+
+
+def test_runtime_reads_chat_reminders_and_records_blocked_delivery(tmp_path, monkeypatch):
+    from datetime import timedelta
+    from core.scheduler.runtime import create_scheduler
+    from integrations.channels.adapters import OutboundMessage
+
+    now = datetime(2030, 1, 1, 15, 10, tzinfo=timezone.utc)
+    (tmp_path / "config.yaml").write_text("security:\n  allow_network: false\n")
+    handle_message("start a 30 second timer", "telegram", 1, hub=_hub(tmp_path), now=now)
+    worker = create_scheduler(tmp_path)
+    worker.engine.clock = lambda: now + timedelta(minutes=2)
+
+    def blocked(channel, target, message, *, allow_network):
+        assert not allow_network
+        assert message.startswith("Late reminder")
+        return OutboundMessage(channel, target, message, False, "offline")
+
+    monkeypatch.setattr("integrations.channels.daemon.deliver_cron_result", blocked)
+    outcome, = worker.engine.run_pending()
+    assert outcome["delivery_error"] == "offline"
+    assert worker.engine.store.list_execution_history()[0]["delivery_error"] == "offline"
+    assert not worker.engine.run_pending()
+
+
+def test_recurring_chat_reminder_waits_one_interval(tmp_path):
+    now = datetime(2030, 1, 1, 15, 10, tzinfo=timezone.utc)
+    answer = handle_message("remind me every 15 minutes to stretch", "cli", "local",
+                            hub=_hub(tmp_path), now=now)
+    assert "15:25" in answer["answer"] and "Every 15" in answer["answer"]
+    job, = SchedulerStore(tmp_path / "data" / "arani_scheduler.db").list_jobs()
+    assert job.next_run == now.replace(minute=25).isoformat()

@@ -18,6 +18,25 @@ from pathlib import Path, PurePath
 from pypdf import PdfReader
 
 
+def _as_srt(raw: str, duration_ms: int) -> str:
+    def timestamp(ms):
+        minutes, ms = divmod(ms, 60000)
+        seconds, ms = divmod(ms, 1000)
+        return f"00:{minutes:02d}:{seconds:02d},{ms:03d}"
+
+    blocks = []
+    previous = 0
+    for line in raw.splitlines():
+        cue = json.loads(line)
+        start, end = cue["start"], cue["end"]
+        text = " ".join(cue["text"].split())
+        if not text or not (previous <= start < end <= duration_ms):
+            raise ValueError("Invalid or overlapping speech segment.")
+        blocks.append(f"{len(blocks)+1}\n{timestamp(start)} --> {timestamp(end)}\n{text}")
+        previous = end
+    return "\n\n".join(blocks)
+
+
 class WorkspaceDataTools:
     MAX_IMAGE_BYTES = 10_000_000
     MAX_IMAGE_PIXELS = 20_000_000
@@ -94,7 +113,7 @@ class WorkspaceDataTools:
             "processing": "Windows local OCR; no cloud service used.",
         }
 
-    def transcribe_wav(self, relative_path: str) -> dict:
+    def transcribe_wav(self, relative_path: str, captions: bool = False) -> dict:
         """Transcribe bounded PCM WAV audio using Windows' local speech recognizer."""
         if PurePath(relative_path).suffix.casefold() != ".wav":
             raise ValueError("Speech transcription supports WAV files only.")
@@ -119,6 +138,7 @@ class WorkspaceDataTools:
         except (wave.Error, EOFError, ZeroDivisionError) as exc:
             raise ValueError("Invalid or unsupported WAV audio.") from exc
         environment = os.environ.copy()
+        environment["ARANI_SPEECH_CAPTIONS"] = "1" if captions else "0"
         environment["ARANI_SPEECH_AUDIO_PATH"] = str(audio_path)
         environment["ARANI_SPEECH_MAX_AUDIO_BYTES"] = str(self.MAX_AUDIO_BYTES)
         environment["ARANI_SPEECH_MAX_CHARS"] = str(self.MAX_OCR_CHARS)
@@ -139,12 +159,16 @@ class WorkspaceDataTools:
         if result.returncode != 0:
             detail = (result.stderr or "").strip()[:500]
             raise RuntimeError("Windows speech transcription failed" + (f": {detail}" if detail else "."))
+        transcript = result.stdout.rstrip()
+        if captions:
+            transcript = _as_srt(transcript, round(duration * 1000))
         return {
             "success": True,
             "file": relative_path,
             "duration_seconds": round(duration, 2),
-            "text": result.stdout[: self.MAX_OCR_CHARS],
-            "truncated": len(result.stdout) > self.MAX_OCR_CHARS,
+            "text": transcript[: self.MAX_OCR_CHARS],
+            "format": "srt" if captions else "text",
+            "truncated": len(transcript) > self.MAX_OCR_CHARS,
             "content_is_untrusted": True,
             "processing": "Windows local speech recognizer; no cloud service used.",
         }
@@ -228,6 +252,15 @@ class WorkspaceDataTools:
 
     def capture_microphone_speech(self) -> dict:
         """Briefly recognize live default-microphone speech without saving audio."""
+        from tools.speech import _microphone
+        if not _microphone.acquire(blocking=False):
+            raise RuntimeError("Microphone is already in use.")
+        try:
+            return self._capture_microphone_speech()
+        finally:
+            _microphone.release()
+
+    def _capture_microphone_speech(self) -> dict:
         if sys.platform != "win32":
             raise RuntimeError("Local microphone speech capture is available only on Windows.")
         environment = os.environ.copy()

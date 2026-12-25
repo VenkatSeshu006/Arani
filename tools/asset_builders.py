@@ -418,6 +418,7 @@ class WorkspaceAssetBuilders:
         relative_path: str,
         sheets: list[dict[str, Any]],
         overwrite: bool = False,
+        literal_text: bool = False,
     ) -> dict[str, Any]:
         """Create a valid OpenXML XLSX workbook from scratch using stdlib ZIP/XML."""
         target = self._prepare_target(relative_path, ".xlsx", overwrite=overwrite)
@@ -453,7 +454,7 @@ class WorkspaceAssetBuilders:
                             raise ValueError(f"Non-finite number in {ref}")
                         if isinstance(val, (int, float)) and not isinstance(val, bool):
                             cells_xml.append(f'<c r="{ref}"><v>{val}</v></c>')
-                        elif isinstance(val, str) and val.startswith("="):
+                        elif not literal_text and isinstance(val, str) and val.startswith("="):
                             cells_xml.append(f'<c r="{ref}"><f>{xml_escape(val[1:])}</f></c>')
                         else:
                             cells_xml.append(

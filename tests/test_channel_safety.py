@@ -164,6 +164,17 @@ def test_channel_tasks_run_in_restricted_mode_and_owner_only_approvals(tmp_path,
     assert tg_out["owner_id"] == 1001
     assert posted[0]["chat_id"] == "1001"
     assert "inline_keyboard" in posted[0]["reply_markup"]
+    button = posted[0]["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+    assert not hub.handle_approval_callback(2002, button)["accepted"]
+    resolved = hub.handle_approval_callback(1001, button)
+    assert resolved["approved"] and resolved["approval_id"] == "apr-1"
+    assert not hub.handle_approval_callback(1001, button)["accepted"]
+
+    hub.route_approval_prompt("Confirm?", "apr-3", origin_channel="telegram", telegram_adapter=tg)
+    expired = posted[-1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+    with monkeypatch.context() as clock:
+        clock.setattr("core.gateway.time.monotonic", lambda: float("inf"))
+        assert not hub.handle_approval_callback(1001, expired)["accepted"]
 
     console_out = hub.route_approval_prompt("Approve?", "apr-2", origin_channel="discord")
     assert console_out["target"] == "local_console"
@@ -372,3 +383,17 @@ def test_heartbeat_channel_delivery_and_generic_webhook(tmp_path):
         resp = client.post("/api/v1/webhooks/github", json={"topic": "github.push", "repo": "arani"})
     assert resp.status_code == 200
     assert resp.json()["topic"] == "github.push"
+
+
+def test_unpair_removes_saved_identity_and_pending_codes(tmp_path):
+    from integrations.channels.adapters import ChannelPairingStore
+
+    path = tmp_path / "pairing.json"
+    store = ChannelPairingStore(path)
+    assert store.approve_code(store.issue_code("phone", "a"))
+    other = store.issue_code("phone", "b")
+    pending = store.issue_code("phone", "a")
+    assert store.unpair("phone", "a")
+    assert not store.approve_code(pending)
+    assert not ChannelPairingStore(path).is_paired("phone", "a")
+    assert store.approve_code(other) == ("phone", "b")

@@ -574,7 +574,7 @@ def test_dream_batch_notes_and_skill_loader_mtime_cache(tmp_path):
 def test_dag_continuous_scheduling_and_mcp_schemas():
     import time
     import json
-    import arani_mcp_serve
+    from integrations.mcp import server as arani_mcp_serve
     from core.agent_dispatcher import AgentDispatcher
     from core.agent_registry import AgentRegistry
     from core.task_delegator import TaskAssignment

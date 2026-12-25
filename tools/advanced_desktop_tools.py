@@ -568,12 +568,19 @@ class ActiveWindowScreenshot:
     
     def capture_active_window(self, output_path: Optional[str] = None) -> Dict[str, Any]:
         """Capture screenshot of active window."""
+        return self._capture(output_path)
+
+    def _capture(self, output_path, expected=None):
         try:
             # Get active window info
             window_info = self.window_manager.get_active_window()
             if not window_info.get("success"):
                 return window_info
             
+            if expected and (window_info.get("title") != expected.get("title") or
+                             (expected.get("hwnd") and window_info.get("hwnd") != expected["hwnd"])):
+                return {"success": False, "error": "Focus changed before capture. Select the window again."}
+
             # Capture region
             from tools.desktop_tools import ScreenshotCapture
             capture = ScreenshotCapture()
@@ -608,7 +615,7 @@ class ActiveWindowScreenshot:
             if not focus_result.get("success"):
                 return focus_result
             time.sleep(0.15)  # Let DWM finish focusing window
-            return self.capture_active_window(output_path)
+            return self._capture(output_path, focus_result)
         except Exception as e:
             logger.error(f"Capture window by title failed: {e}")
             return {"success": False, "error": str(e)}

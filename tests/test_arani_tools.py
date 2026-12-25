@@ -7,6 +7,8 @@ def test_registered_tool_names(tmp_path):
     names = [tool["name"] for tool in registry.list_tools()]
 
     assert "list_files" in names
+    assert registry.execute("preview_work_capacity", {"tasks": [], "windows": []})["available_minutes"] == 0
+    assert not registry.execute("find_workspace_files", {"query": "budget spreadsheet"})["matches"]
     assert "read_file" in names
     assert "write_file" in names
     assert "create_directory" in names

@@ -1,6 +1,7 @@
 """Bridge discovered MCP tools into Arani's existing ToolRegistry."""
 
 import json
+from copy import deepcopy
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
@@ -65,6 +66,57 @@ class MCPToolAdapter:
                 f"'{server_name}__{tool_name}'{field}: {error.message}"
             )
 
+    def _bind(self, _server, _tool, _schema):
+        def execute(**kwargs):
+            kwargs = deepcopy(kwargs)
+            self._validate_arguments(
+                _server, _tool, _schema, kwargs
+            )
+
+            if not self._is_trusted_read_only(_server, _tool):
+                if not self._request_approval(
+                    _server, _tool, deepcopy(kwargs)
+                ):
+                    raise PermissionError(
+                        f"Execution of MCP tool '{_server}__{_tool}' "
+                        "was not approved"
+                    )
+
+            result = self.manager.call_tool(
+                _server, _tool, kwargs
+            )
+
+            if getattr(result, "is_error", getattr(result, "isError", False)):
+                messages = [
+                    getattr(item, "text", str(item))
+                    for item in getattr(result, "content", [])
+                ]
+                raise RuntimeError(
+                    "\n".join(messages) or "MCP tool execution failed"
+                )
+
+            structured = getattr(result, "structuredContent", None)
+            if structured is None:
+                structured = getattr(result, "structured_content", None)
+            if structured is not None:
+                return structured
+
+            content = getattr(result, "content", [])
+            texts = [
+                item.text for item in content
+                if hasattr(item, "text")
+            ]
+            out_text = "\n".join(texts) if texts else str(result)
+            try:
+                from security.prompt_guard import is_safe_untrusted_text
+                if not is_safe_untrusted_text(out_text):
+                    return f"[SECURITY WARNING: untrusted MCP output flagged for prompt-injection pattern]\n{out_text}"
+            except Exception:
+                pass
+            return out_text
+
+        return execute
+
     def register_tools(self, registry):
         registered = []
 
@@ -83,62 +135,10 @@ class MCPToolAdapter:
 
                 input_schema = tool.get("inputSchema")
 
-                def execute(
-                    _server=server_name,
-                    _tool=original_name,
-                    _schema=input_schema,
-                    **kwargs,
-                ):
-                    self._validate_arguments(
-                        _server, _tool, _schema, kwargs
-                    )
-
-                    if not self._is_trusted_read_only(_server, _tool):
-                        if not self._request_approval(
-                            _server, _tool, kwargs
-                        ):
-                            raise PermissionError(
-                                f"Execution of MCP tool '{_server}__{_tool}' "
-                                "was not approved"
-                            )
-
-                    result = self.manager.call_tool(
-                        _server, _tool, kwargs
-                    )
-
-                    if getattr(result, "is_error", getattr(result, "isError", False)):
-                        messages = [
-                            getattr(item, "text", str(item))
-                            for item in getattr(result, "content", [])
-                        ]
-                        raise RuntimeError(
-                            "\n".join(messages) or "MCP tool execution failed"
-                        )
-
-                    structured = getattr(result, "structuredContent", None)
-                    if structured is None:
-                        structured = getattr(result, "structured_content", None)
-                    if structured is not None:
-                        return structured
-
-                    content = getattr(result, "content", [])
-                    texts = [
-                        item.text for item in content
-                        if hasattr(item, "text")
-                    ]
-                    out_text = "\n".join(texts) if texts else str(result)
-                    try:
-                        from security.prompt_guard import is_safe_untrusted_text
-                        if not is_safe_untrusted_text(out_text):
-                            return f"[SECURITY WARNING: untrusted MCP output flagged for prompt-injection pattern]\n{out_text}"
-                    except Exception:
-                        pass
-                    return out_text
-
                 registry.register(
                     name=exposed_name,
                     description=description,
-                    function=execute,
+                    function=self._bind(server_name, original_name, deepcopy(input_schema)),
                 )
                 registered.append(exposed_name)
 

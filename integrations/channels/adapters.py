@@ -622,6 +622,18 @@ class ChannelPairingStore:
         with self._lock:
             return str(sender_id) in self._paired.get(channel.lower(), set())
 
+    def unpair(self, channel: str, sender_id: str) -> bool:
+        """Remove a local pairing and invalidate any outstanding code for that sender."""
+        ch, sid = channel.lower(), str(sender_id)
+        with self._lock:
+            before = len(self._pending)
+            self._pending = {key: value for key, value in self._pending.items() if value[:2] != (ch, sid)}
+            if sid not in self._paired.get(ch, set()):
+                return len(self._pending) != before
+            self._paired[ch].remove(sid)
+            self._save()
+            return True
+
     def issue_code(self, channel: str, sender_id: str, ttl_seconds: int = 600) -> str:
         ch = channel.lower()
         sid = str(sender_id)
@@ -633,6 +645,8 @@ class ChannelPairingStore:
                 elif c_ch == ch and c_sid == sid:
                     return code
             code = secrets.token_hex(3).upper()
+            while code in self._pending:
+                code = secrets.token_hex(3).upper()
             self._pending[code] = (ch, sid, now + max(60, int(ttl_seconds)))
             return code
 

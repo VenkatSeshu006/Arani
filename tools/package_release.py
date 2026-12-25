@@ -41,7 +41,7 @@ def build(output):
     files = [ROOT / name for name in paths if name and (
         name.split("/")[0] in included or name in {
             "LICENSE", "THIRD_PARTY_NOTICES.md", "config.yaml", "pyproject.toml", "uv.lock", "README.md", "arani.py",
-            "run_api.py", "arani_mcp_serve.py", "Arani.ps1", "Install-Arani-Command.ps1",
+            "run_api.py", "Arani.ps1", "Install-Arani-Command.ps1",
             "Start-Arani.ps1", "Start-Arani-UI.ps1", "Stop-Arani-UI.ps1", "Setup-Arani-DualModels.ps1", "pytest.ini", ".python-version"})]
     # Include only reviewed additions until the working tree is committed.
     files.extend(ROOT / name for name in (

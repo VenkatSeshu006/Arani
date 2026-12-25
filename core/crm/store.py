@@ -328,29 +328,32 @@ class CRMStore:
         clean_summary = str(summary or "").strip()
         if not clean_summary:
             raise ValueError("Activity summary is required.")
-        aid = f"act_{uuid.uuid4().hex[:10]}"
-        now = _utc_now()
         with self._connect() as conn:
-            conn.execute(
-                """
-                INSERT INTO activities (
-                    activity_id, contact_id, deal_id, kind, direction, summary, metadata_json, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    aid,
-                    contact_id,
-                    str(deal_id or ""),
-                    str(kind or "note").strip().lower(),
-                    str(direction or "outbound").strip().lower(),
-                    clean_summary,
-                    json.dumps(metadata or {}),
-                    now,
-                ),
-            )
-            self._index_fts(conn, "activity", aid, f"{kind} {direction} {clean_summary}")
-            row = conn.execute("SELECT * FROM activities WHERE activity_id = ?", (aid,)).fetchone()
-            return dict(row)
+            return self._insert_activity(conn, contact_id, clean_summary, kind, direction, deal_id, metadata)
+
+    def _insert_activity(self, conn, contact_id, summary, kind, direction, deal_id, metadata):
+        aid = f"act_{uuid.uuid4().hex[:10]}"
+        conn.execute(
+            "INSERT INTO activities (activity_id, contact_id, deal_id, kind, direction, summary, metadata_json, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (aid, contact_id, str(deal_id or ""), str(kind or "note").strip().lower(),
+             str(direction or "outbound").strip().lower(), summary, json.dumps(metadata or {}), _utc_now()),
+        )
+        self._index_fts(conn, "activity", aid, f"{kind} {direction} {summary}")
+        return dict(conn.execute("SELECT * FROM activities WHERE activity_id = ?", (aid,)).fetchone())
+
+    def record_incoming_reply(self, contact_id: str, summary: str, message_key: str) -> bool:
+        """Deduplicate mailbox polls, including concurrent syncs and older messages."""
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute(
+                "SELECT 1 FROM activities WHERE contact_id=? AND kind='email_reply' "
+                "AND json_extract(metadata_json, '$.message_key')=? LIMIT 1",
+                (contact_id, message_key),
+            ).fetchone():
+                return False
+            self._insert_activity(conn, contact_id, summary, "email_reply", "inbound", "", {"message_key": message_key})
+            return True
 
     def list_activities(
         self,

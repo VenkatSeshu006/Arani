@@ -25,6 +25,7 @@ class SchedulerEngine:
         clock: Callable[[], datetime] | None = None,
         retry_base_seconds: float = 5.0,
         retry_max_seconds: float = 300.0,
+        *, reminder_network: bool = False,
     ):
         if retry_base_seconds < 0:
             raise ValueError("retry_base_seconds must be non-negative")
@@ -33,6 +34,7 @@ class SchedulerEngine:
 
         self.store = store
         self.executor = executor
+        self.reminder_network = reminder_network is True
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.retry_base_seconds = float(retry_base_seconds)
         self.retry_max_seconds = float(retry_max_seconds)
@@ -57,7 +59,14 @@ class SchedulerEngine:
                     deadline = parse_datetime(str(job.metadata["approval_expires_at"]))
                     if self.clock() >= deadline:
                         raise PermissionError("Scheduled approval expired. Renew before requeueing.")
-                if isinstance(job.metadata, dict) and job.metadata.get("payload_type") == "script":
+                payload = (job.metadata or {}).get("payload_type")
+                if payload == "reminder":
+                    # The message is user data, even when phrased as a command.
+                    due = job.next_run or job.run_at
+                    late = due and (now - parse_datetime(due)).total_seconds() >= 60
+                    label = "Late reminder" if late else "Reminder"
+                    result = f"{label}: {job.task}"
+                elif payload == "script":
                     if job.metadata.get("approved") is not True:
                         raise PermissionError(
                             "Headless script cron payload requires approved=True in job metadata."
@@ -108,12 +117,15 @@ class SchedulerEngine:
                 if deliver and delivery_error is None:
                     try:
                         from integrations.channels.daemon import deliver_cron_result
-                        deliver_cron_result(
+                        receipt = deliver_cron_result(
                             meta["delivery_channel"],
                             str(meta["delivery_target"]),
                             str(result),
-                            allow_network=bool(meta.get("allow_network", False)),
+                            allow_network=(self.reminder_network if payload == "reminder"
+                                           else bool(meta.get("allow_network", False))),
                         )
+                        if getattr(receipt, "delivered", None) is False:
+                            raise RuntimeError(receipt.error or "Channel rejected delivery.")
                     except Exception as deliv_exc:
                         delivery_error = str(deliv_exc)
                         try:

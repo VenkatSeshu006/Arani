@@ -7,6 +7,7 @@ from importlib.util import find_spec
 import os
 from pathlib import Path
 import subprocess
+import threading
 from tempfile import NamedTemporaryFile
 from typing import Any
 
@@ -158,7 +159,19 @@ def transcribe_wav_bytes(wav_bytes: bytes, *, language: str = "en-US") -> dict[s
             tmp_path.unlink(missing_ok=True)
 
 
+_microphone = threading.Lock()
+
+
 def listen_microphone(timeout_seconds: int = 6) -> dict[str, Any]:
+    if not _microphone.acquire(blocking=False):
+        return {"success": False, "error": "Microphone is already in use."}
+    try:
+        return _capture_utterance(timeout_seconds)
+    finally:
+        _microphone.release()
+
+
+def _capture_utterance(timeout_seconds: int) -> dict[str, Any]:
     """Capture one utterance from the default local microphone via Windows System.Speech."""
     if not _is_windows():
         return {"success": False, "error": "Local microphone recognition requires Windows System.Speech."}

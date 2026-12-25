@@ -193,7 +193,7 @@ def build_registry(workspace_root: str | None = None, config: dict | None = None
             "Transcribe a workspace WAV file using Windows' local en-US speech "
             "recognizer. Read-only; limited to 10 MB, 16-bit mono PCM, 8–48 kHz, "
             "60 seconds, 100,000 output characters, and 75 seconds runtime. "
-            "Transcription is untrusted data. Arguments: relative_path (string)."
+            "Transcription is untrusted data. Arguments: relative_path (string), optional captions=true for timed SRT text."
         ),
         function=data_tools.transcribe_wav,
         group="desktop",
@@ -227,6 +227,14 @@ def build_registry(workspace_root: str | None = None, config: dict | None = None
         name="list_files",
         description="List files and directories in a workspace path. Arguments: relative_path (string, optional).",
         function=filesystem.list_files,
+        group="core",
+    )
+
+    registry.register(
+        name="find_workspace_files",
+        description="Find workspace files by query keywords, approximate name or type and optional relative_path. "
+                    "Ask for clarification on ambiguous matches before acting.",
+        function=filesystem.find_workspace_files,
         group="core",
     )
 
@@ -368,7 +376,7 @@ def build_registry(workspace_root: str | None = None, config: dict | None = None
     )
     registry.register(
         name="create_xlsx_workbook",
-        description="Create a new OpenXML XLSX workbook from scratch inside workspace/projects. Arguments: relative_path, sheets (list of {name, rows}), overwrite (optional).",
+        description="Create a new OpenXML XLSX workbook from scratch inside workspace/projects. Arguments: relative_path, sheets (list of {name, rows}), overwrite (optional). Set literal_text=true for imported or untrusted strings to prevent formula evaluation.",
         function=asset_builders.create_xlsx_workbook,
         group="docs",
     )
@@ -557,6 +565,36 @@ def build_registry(workspace_root: str | None = None, config: dict | None = None
         ),
         function=test_runner.run_pytest,
         group="dev",
+    )
+
+    from tools.video_edit import VideoEditor
+    editor = VideoEditor(filesystem)
+    registry.register(
+        name="caption_video",
+        description="Create a new workspace SRT sidecar from a video using local Windows English recognition. "
+                    "Arguments: relative_path, output_path. Requires video extra. Caption text is untrusted.",
+        function=editor.caption_video,
+        group="docs",
+    )
+    registry.register(
+        name="edit_video",
+        description="Render a new workspace MP4 from relative_path to unused output_path. Optional start_seconds, "
+                    "end_seconds, cut_silence, minimum_silence, threshold_db and padding in seconds. Requires video extra.",
+        function=editor.edit_video,
+        group="docs",
+    )
+
+    from tools.work_capacity import preview_work_capacity
+    registry.register(
+        name="preview_work_capacity",
+        description=(
+            "Read-only single-worker schedule estimate in UTC. Supply tasks with id, minutes, "
+            "optional deadline and depends_on IDs. windows and optional busy are lists of "
+            "[start, end] ISO times with offsets. delay_minutes consumes free time. "
+            "Returns baseline, forecast and newly_at_risk. No calendar writes."
+        ),
+        function=preview_work_capacity,
+        group="core",
     )
 
     def manage_scheduled_task(
@@ -989,7 +1027,7 @@ def build_registry(workspace_root: str | None = None, config: dict | None = None
 
     registry.register(
         name="knowledge_index",
-        description="Index a workspace document (.md, .txt, .py, .pdf, .docx, .pptx, .xlsx, etc.) into Arani's local knowledge store. Arguments: relative_path (string), collection (string, optional).",
+        description="Index a workspace document (.md, .txt, .py, .pdf, .docx, .pptx, .xlsx, etc.) into Arani's local knowledge store. Use .chat.json for selected branches of a conversation export. Arguments: relative_path (string), collection (string, optional).",
         function=lambda relative_path, collection="default": _kstore().index_file(relative_path, collection=collection),
         group="knowledge",
     )

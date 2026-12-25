@@ -29,6 +29,7 @@ def test_proactive_heartbeat_collects_signals_and_notifies(tmp_path):
     brief = hb.tick()
     assert brief is not None
     assert "ABC Constructions" in brief
+    assert hb.tick() is None
     assert len(notified) == 1
 
     # When nothing actionable, tick() does not notify unless force=True

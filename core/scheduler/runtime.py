@@ -24,7 +24,7 @@ def is_interactive_busy() -> bool:
     return _interactive_busy.is_set()
 
 
-def create_scheduler():
+def create_scheduler(root: Path | None = None):
     registry = AgentRegistry()
 
     def run_arani_task(task, context):
@@ -45,14 +45,17 @@ def create_scheduler():
 
     # Do not replay an agent with unknown side effects after an exception.
     adapter = ScheduledTaskAdapter(registry, max_retries=0)
-    store = SchedulerStore(
-        Path(__file__).resolve().parents[2] / "data" / "arani_scheduler.db"
-    )
-    engine = SchedulerEngine(store=store, executor=adapter)
     import yaml
     from core.heartbeat import ProactiveHeartbeat
-    root = Path(__file__).resolve().parents[2]
-    settings = (yaml.safe_load((root / "config.yaml").read_text(encoding="utf8")) or {}).get("memory") or {}
+
+    root = root or Path(__file__).resolve().parents[2]
+    config = yaml.safe_load((root / "config.yaml").read_text(encoding="utf8")) or {}
+    store = SchedulerStore(root / "data" / "arani_scheduler.db")
+    engine = SchedulerEngine(
+        store=store, executor=adapter,
+        reminder_network=(config.get("security") or {}).get("allow_network") is True,
+    )
+    settings = config.get("memory") or {}
     maintenance = None
     if settings.get("enabled") and settings.get("background_consolidation"):
         maintenance = ProactiveHeartbeat(root, config={"memory": settings}).consolidate_memory_if_due

@@ -123,6 +123,8 @@ class TelegramDaemon(_BaseDaemon):
         except Exception:
             return
         for update in data.get("result", []):
+            if update["update_id"] < self._offset:
+                continue
             self._offset = update["update_id"] + 1
             cb = update.get("callback_query")
             if isinstance(cb, dict):
@@ -290,6 +292,11 @@ def deliver_cron_result(
 ):
     """Deliver scheduled cron output back to any registered channel (fail-closed)."""
     ch = channel.strip().lower()
+    if ch == "cli" and chat_id == "local":
+        from integrations.channels.adapters import OutboundMessage
+        clean = "".join(c if c.isprintable() else " " for c in text)
+        print(f"\n{clean}", flush=True)
+        return OutboundMessage(ch, chat_id, clean, True)
     if ch == "telegram":
         allowed_users = {str(uid) for uid in _load_telegram_allowed_user_ids(config)}
         raw_chats = (

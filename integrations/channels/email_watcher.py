@@ -213,6 +213,7 @@ def search_imap_messages(
                 "subject": _decode_mime_header(parsed.get("Subject")),
                 "from": _decode_mime_header(parsed.get("From")),
                 "date": _decode_mime_header(parsed.get("Date")),
+                "message_id": _decode_mime_header(parsed.get("Message-ID")),
                 "preview": _extract_body_preview(parsed, max_chars=600),
                 "attachments": [a for a in attachments if a],
             })

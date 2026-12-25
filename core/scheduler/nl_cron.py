@@ -87,6 +87,8 @@ def parse_natural_schedule(expression: str, now: datetime | None = None) -> dict
         hour = int(daily_match.group(1))
         minute = int(daily_match.group(2) or 0)
         ampm = daily_match.group(3)
+        if ampm and not 1 <= hour <= 12:
+            raise ValueError("Invalid 12-hour time.")
         if ampm == "pm" and hour < 12:
             hour += 12
         elif ampm == "am" and hour == 12:
@@ -129,8 +131,34 @@ def parse_natural_schedule(expression: str, now: datetime | None = None) -> dict
             "cron_label": f"Once in {amount} {unit}",
         }
 
+    clock = re.fullmatch(r"(today\s+)?at\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", lower)
+    if clock:
+        today, hours, minutes, period = clock.groups()
+        hour, minute = int(hours), int(minutes or 0)
+        if minute > 59 or hour > 23 or (period and not 1 <= hour <= 12):
+            raise ValueError("Invalid reminder time.")
+        if period:
+            hour = hour % 12 + (12 if period == "pm" else 0)
+        due = ref_local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        # A spoken single hour without a period means the next occurrence.
+        if due <= ref_local and not period and minutes is None and 1 <= hour <= 11 and not hours.startswith("0"):
+            due += timedelta(hours=12)
+        if due <= ref_local:
+            if today:
+                raise ValueError("That time has already passed today.")
+            due = due.replace(hour=hour) + timedelta(days=1)
+        return {
+            "schedule_type": "once",
+            "interval_seconds": None,
+            "run_at": due.astimezone(timezone.utc).isoformat(),
+            "cron_label": f"Once at {due:%H:%M}",
+        }
+
     # 5. Relative "tomorrow [morning|afternoon|evening|night] [at] [HH[:MM][am|pm]]"
-    tom_match = re.search(
+    embedded = re.fullmatch(r".*?remind me (tomorrow.*?) to .+", lower)
+    if embedded:
+        lower = embedded.group(1)
+    tom_match = re.fullmatch(
         r"\btomorrow(?:\s+(morning|afternoon|evening|night))?(?:\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?)?\b",
         lower,
     )
@@ -138,6 +166,10 @@ def parse_natural_schedule(expression: str, now: datetime | None = None) -> dict
         part, hr_s, min_s, ap = tom_match.groups()
         if hr_s is not None:
             hour, minute = int(hr_s), int(min_s or 0)
+            if ap and not 1 <= hour <= 12:
+                raise ValueError("Invalid 12-hour time.")
+            if not ap and part in {"afternoon", "evening", "night"} and 1 <= hour < 12:
+                hour += 12
             if ap == "pm" and hour < 12:
                 hour += 12
             elif ap == "am" and hour == 12:
@@ -177,6 +209,8 @@ def parse_natural_schedule(expression: str, now: datetime | None = None) -> dict
         hour = int(weekly_match.group(2) or 9)
         minute = int(weekly_match.group(3) or 0)
         ampm = weekly_match.group(4)
+        if ampm and not 1 <= hour <= 12:
+            raise ValueError("Invalid 12-hour time.")
         if ampm == "pm" and hour < 12:
             hour += 12
         elif ampm == "am" and hour == 12:

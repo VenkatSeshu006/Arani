@@ -1746,6 +1746,8 @@ def _run_cli(mcp_manager=None, resume_session=None):
 def _handle_daemon_channel_message(hub, channel: str, chat_id: str, text: str) -> dict:
     """Route an incoming daemon channel message through the unified front door and reply."""
     from core.frontdoor import handle_message as _frontdoor_handle
+    if channel == "telegram_callback":
+        return hub.handle_approval_callback(chat_id, text)
     res = _frontdoor_handle(text, channel, chat_id, hub=hub)
     answer = str(res.get("answer") or res.get("status") or "Done.").strip()
     if channel == "telegram" and chat_id:
@@ -1817,7 +1819,7 @@ def main():
         console.print(f"[cyan]Isolated git worktree ready: {wt_path}[/cyan]")
 
     if args.mcp_serve:
-        from arani_mcp_serve import main as mcp_serve_main
+        from integrations.mcp.server import main as mcp_serve_main
         mcp_serve_main()
         return
 

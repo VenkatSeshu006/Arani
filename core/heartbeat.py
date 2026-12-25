@@ -29,6 +29,7 @@ class ProactiveHeartbeat:
         self.deliver_to = dict(deliver_to) if deliver_to else None
         self.allow_network = bool(allow_network)
         self.config = config
+        self._last_brief = None
 
     def collect_signals(self) -> dict[str, Any]:
         """Gather recent failed/incomplete runs, pending workspace TODOs, and optional unread emails."""
@@ -179,8 +180,11 @@ class ProactiveHeartbeat:
             or sig.get("due_crm_followups") or sig.get("outreach_replies") or sig.get("admin_attention")
         )
         if not has_actionable and not force:
+            self._last_brief = None
             return None
         brief = self.build_daily_brief(sig)
+        if not force and brief == self._last_brief:
+            return None
         try:
             from Telemetry import record_event as _tel_record
             _tel_record(
@@ -197,11 +201,14 @@ class ProactiveHeartbeat:
         if self.deliver_to and self.deliver_to.get("channel") and self.deliver_to.get("chat_id"):
             from integrations.channels.daemon import deliver_cron_result
 
-            deliver_cron_result(
+            receipt = deliver_cron_result(
                 self.deliver_to["channel"],
                 str(self.deliver_to["chat_id"]),
                 brief,
                 allow_network=self.allow_network,
                 config=self.config,
             )
+            if getattr(receipt, "delivered", None) is False:
+                return brief
+        self._last_brief = brief
         return brief

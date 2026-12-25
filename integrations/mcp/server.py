@@ -1,7 +1,7 @@
 """
 arani mcp serve — Expose all registered Arani tools via MCP stdio protocol.
 
-Run: python arani_mcp_serve.py
+Run: python -m integrations.mcp.server (or python arani.py --mcp-serve)
 Clients connect via stdin/stdout using JSON-RPC 2.0.
 """
 
@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 # Add Arani root to path
-sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from tools.arani_tools import build_registry
 from tools.registry import ToolRegistry

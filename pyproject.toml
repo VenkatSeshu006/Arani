@@ -53,6 +53,9 @@ db = [
 ssh = [
     "paramiko>=3.5",
 ]
+video = [
+    "imageio-ffmpeg==0.6.0",
+]
 
 [project.scripts]
 arani = "arani:main"
