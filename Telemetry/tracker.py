@@ -58,12 +58,16 @@ def record_event(
     if detail:
         record["detail"] = _redact(detail)
 
-    # Avoid polluting production Telemetry/ with intentional errors from pytest runs unless root is explicit.
-    if root is None and os.environ.get("PYTEST_CURRENT_TEST"):
-        return record
+    tdir = _telemetry_dir(root)
+    # Avoid polluting production Telemetry/ with pytest runs even when callers pass arani_root explicitly.
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        try:
+            if tdir.resolve() == _DEFAULT_DIR.resolve():
+                return record
+        except OSError:
+            return record
 
     try:
-        tdir = _telemetry_dir(root)
         tdir.mkdir(parents=True, exist_ok=True)
         line = json.dumps(record, ensure_ascii=False) + "\n"
         with (tdir / f"events-{now.strftime('%Y-%m-%d')}.jsonl").open("a", encoding="utf-8") as fh:

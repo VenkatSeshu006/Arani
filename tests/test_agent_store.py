@@ -100,3 +100,16 @@ def test_base_agent_lazy_get_agent_store(tmp_path: Path):
 
     store2 = agent.get_agent_store()
     assert store2 is store1
+
+
+def test_legacy_profile_upgraded_on_next_write(tmp_path):
+    import os
+    store = AgentDirectoryStore("local", base_dir=tmp_path)
+    store.ensure_initialized()
+    store.auth_path.write_text('{"old":{"token":"original"}}')
+    store.set_auth_profile("new", {"token": "replacement"})
+    assert store.get_auth_profile("old") == {"token": "original"}
+    assert store.get_auth_profile("new") == {"token": "replacement"}
+    if os.name == "nt":
+        raw = store.auth_path.read_text()
+        assert "windows-dpapi-v1" in raw and "original" not in raw and "replacement" not in raw

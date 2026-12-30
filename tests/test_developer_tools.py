@@ -100,3 +100,27 @@ def test_preview_new_file(tmp_path):
     assert result["existing_file"] is False
     assert result["changed"] is True
     assert registry.execute("list_files", {"relative_path": "."}) == []
+
+
+def test_rollback_refuses_newer_changes_and_preserves_history(tmp_path):
+    import pytest
+    from core.checkpoints import CheckpointManager
+
+    registry = build_registry(str(tmp_path))
+    cm = CheckpointManager(tmp_path / ".arani_checkpoints")
+    sibling = tmp_path / "page.txt.arani_tmp"
+    sibling.write_text("mine")
+    path = tmp_path / "page.txt"
+    for text in ("first", "second"):
+        registry.execute("safe_write_file", {"relative_path": path.name, "content": text})
+    assert sibling.read_text() == "mine"
+    path.write_text("user changes")
+    with pytest.raises(ValueError, match="changed"):
+        cm.rollback(target_file=path.name)
+    assert path.read_text() == "user changes"
+    assert len(cm.list_checkpoints()) == 2
+    path.write_text("second")
+    assert len(cm.rollback(target_file=path.name)) == 1
+    assert path.read_text() == "first"
+    assert len(cm.rollback()) == 1
+    assert not path.exists()

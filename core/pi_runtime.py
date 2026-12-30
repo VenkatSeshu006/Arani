@@ -77,6 +77,7 @@ _FILE_RULES = (
     "After changing files, verify with list_files or read_file. When finished, reply in plain text with no tool call."
 )
 _MUTATING_TOOLS = frozenset({
+    "edit_video", "caption_video",
     "copy_path", "move_file", "move_path", "safe_write_file", "write_file",
     "create_directory", "organize_by_extension", "patch_file",
 })
@@ -90,6 +91,9 @@ _LARGE_MODEL_RE = re.compile(r"(?:70b|72b|32b|gpt-4|gpt-5|claude|gemini|deepseek
 
 def is_large_model(llm: Any = None, config: dict[str, Any] | None = None) -> bool:
     """Return True when active model is a cloud/frontier or large (>=32B) model."""
+    capacity = getattr(llm, "context_capacity", None)
+    if type(capacity) is int and capacity <= 8192:
+        return False
     model_id = str(getattr(llm, "model_id", "") or getattr(llm, "last_model_used", "") or "")
     if model_id and _SMALL_MODEL_RE.search(model_id):
         return False
@@ -127,7 +131,7 @@ def _compact(messages: list[dict[str, str]], keep_last: int = 6, short: int = 30
 
 
 class PiAgentRuntime:
-    """Single-loop tool-calling runtime inspired by pi-agent-core."""
+    """Run Arani tool calls in a single agent loop."""
 
     def __init__(
         self,
@@ -252,6 +256,7 @@ class PiAgentRuntime:
         """Apply the same approval boundary to explicit, verified and model calls."""
         read_only = name in {
             "list_files", "read_file", "read_file_range", "inspect_file", "search_files",
+            "find_workspace_files", "preview_work_capacity",
             "search_codebase", "largest_file", "csv_summary", "calculate", "describe_numbers",
             "linear_trend", "analyze_csv", "analyze_json", "analyze_xlsx", "extract_docx_text",
             "extract_pdf_text", "extract_pptx_text", "web_search", "search_news", "fetch_webpage",
@@ -513,6 +518,8 @@ class PiAgentRuntime:
         elif wanted and not any(t.get("name") in wanted for t in all_tools):
             wanted = None
         from core.workflow_evidence import user_authorized_capability_operations, user_authorized_plugin_operations
+        from core.workflow_evidence import user_authorized_scheduler_operations
+        schedule_ops = user_authorized_scheduler_operations(task)
         capability_ops = user_authorized_capability_operations(task)
         plugin_ops = user_authorized_plugin_operations(task)
         _steering_re = r"\b(?:click|screenshot|screen|annotate|window|focus|steer|skydive|tab|tabs|full[- ]?screen|quality|settings|pause|resume|volume|mute|scroll|hotkey|press|shortcut|rewind|skip|brave|chrome|edge|firefox|browser|netflix|youtube|spotify|prime\s+video|hotstar|disney|movie|trailer|play(?:ing)?|already\s+open(?:ed)?|existing\s+(?:tab|window))\b"
@@ -524,8 +531,12 @@ class PiAgentRuntime:
             "desktop_get_active_window", "desktop_capture_active_window",
             "desktop_capture_window_by_title",
         }
+        _web_re = r"\b(?:weather|forecast|temperature|rain|news|price|cheapest|compare|search|lookup|trending|today|latest|popular|recent|top\s+\d+|right\s+now|current|online|web|internet)\b"
+        _web_tools = {"web_search", "search_news", "fetch_webpage"}
+        from core.tool_relevance import preferred_tools
+        preferred = preferred_tools(task) if not restricted else set()
         if not restricted and wanted is not None:
-            wanted = set(wanted)
+            wanted = set(wanted) | preferred
             if re.search(r"https?://\S+", task, re.I) and re.search(r"\b(?:add|learn|implement|integrate|wire|onboard)\b", task, re.I):
                 wanted |= {"onboard_project_url", "knowledge_search", "read_file", "safe_write_file", "patch_file"}
             if re.search(_steering_re, task, re.I):
@@ -560,8 +571,8 @@ class PiAgentRuntime:
                 wanted |= {"manage_scheduled_task", "admin_track", "canvas_render", "higgsfield_catalog", "higgsfield_studio", "extract_image_text"}
             if re.search(r"\b(?:skill|skills|lesson|lessons)\b", task, re.I):
                 wanted |= {"manage_skills", "manage_workflow_lessons"}
-            if re.search(r"\b(?:weather|forecast|temperature|rain|news|price|cheapest|compare|search|lookup)\b", task, re.I):
-                wanted |= {"web_search", "search_news", "fetch_webpage", "calculate"}
+            if re.search(_web_re, task, re.I):
+                wanted |= _web_tools | {"calculate"}
             if re.search(r"\b(?:audit|evidence|ledger|verify\s+quotes?|fact[- ]?check|citation|confidential|privileged|contract)\b", task, re.I):
                 wanted |= {"evidence_ledger", "read_file", "extract_pdf_text", "extract_docx_text"}
             if capability_ops:
@@ -605,6 +616,12 @@ class PiAgentRuntime:
                 "git_status", "git_diff", "list_files", "read_file", "safe_write_file", "patch_file", "run_pytest",
             }
             _boost = _steering_tools if (not restricted and re.search(_steering_re, task, re.I)) else set()
+            if not restricted and re.search(_web_re, task, re.I):
+                _boost = _boost | _web_tools
+            # Resilient floor on non-restricted tasks so a misclassified feature never strands the agent without web/read tools.
+            if not restricted and _is_cloud:
+                _boost = _boost | {"web_search", "fetch_webpage", "read_file", "list_files"}
+            _boost = _boost | preferred
             def _score(t: dict[str, Any]) -> tuple[int, int, int]:
                 name = str(t.get("name", ""))
                 desc = str(t.get("description", "")).lower()
@@ -834,6 +851,8 @@ class PiAgentRuntime:
             }
 
         for step in range(start_step, self.max_steps + 1):
+            for instruction in getattr(self.cancel_event, "drain", lambda: ())():
+                messages.append({"role": "user", "content": "Follow-up within the current task scope: " + instruction})
             if self.cancel_event is not None and self.cancel_event.is_set():
                 return {"agent": "PiAgentRuntime", "status": "cancelled", "answer": "Task cancelled.", "tool_calls": tool_calls}
             if time.monotonic() - started > max_seconds:
@@ -1209,6 +1228,11 @@ class PiAgentRuntime:
             else:
                 try:
                     exec_args = dict(args)
+                    if action == "manage_scheduled_task":
+                        if not isinstance(args.get("operation"), str):
+                            raise ValueError("Invalid arguments: scheduler operation is required.")
+                        if args["operation"] not in schedule_ops:
+                            raise PermissionError("This scheduler operation was not requested.")
                     if action == "manage_capabilities" and args.get("operation") not in capability_ops:
                         raise PermissionError("Repository operation was not requested")
                     if action == "manage_plugins":

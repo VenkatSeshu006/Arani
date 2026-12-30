@@ -56,13 +56,15 @@ class AraniLLM:
     _generation_lock = threading.RLock()
     LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
     CLOUD_PROVIDERS: dict[str, tuple[str, str, str]] = {
-        "groq": ("https://api.groq.com/openai/v1", "GROQ_API_KEY", "llama-3.3-70b-versatile"),
+        "groq": ("https://api.groq.com/openai/v1", "GROQ_API_KEY", "openai/gpt-oss-120b"),
         "huggingface": ("https://router.huggingface.co/v1", "HF_TOKEN", "Qwen/Qwen2.5-72B-Instruct"),
         "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY", "qwen/qwen-2.5-72b-instruct"),
         "openai": ("https://api.openai.com/v1", "OPENAI_API_KEY", "gpt-4o-mini"),
         "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai/", "GEMINI_API_KEY", "gemini-2.5-flash"),
     }
     _endpoint_cache: tuple[float, str, str] | None = None
+    _model_tools: dict[tuple[str, str], bool] = {}
+    _model_contexts: dict[tuple[str, str], int] = {}
     _models_cache: tuple[float, str, list[str]] | None = None
     _cloud_rate_limit_until: dict[str, float] = {}
     _CACHE_TTL_SECONDS = 300.0
@@ -74,6 +76,8 @@ class AraniLLM:
     def clear_cache(cls) -> None:
         cls._endpoint_cache = None
         cls._models_cache = None
+        cls._model_contexts.clear()
+        cls._model_tools.clear()
         cls._cloud_rate_limit_until.clear()
 
     def __init__(
@@ -148,9 +152,16 @@ class AraniLLM:
         if use_cloud:
             provider, default_url, env_key, default_model = detected
             cloud_url = self._validate_cloud_endpoint(str(cloud_cfg.get("base_url") or default_url))
+            if AraniLLM.is_cloud_rate_limited(cloud_url):
+                alt = self._detect_cloud_provider(exclude_urls={cloud_url}, skip_rate_limited=True)
+                if alt is not None:
+                    provider, default_url, env_key, default_model = alt
+                    cloud_url = self._validate_cloud_endpoint(default_url)
             if not AraniLLM.is_cloud_rate_limited(cloud_url):
                 api_key = os.environ.get(env_key, "").strip()
                 self._api_key = api_key
+                self._cloud_provider = provider
+                self._allow_cloud_fallback = req_provider == "auto" or req_provider == "gemini"
                 self.base_url = cloud_url
                 self.default_model_pattern = default_model
                 local_names = {
@@ -166,11 +177,11 @@ class AraniLLM:
                 if self.base_url not in AraniLLM._cloud_model_fallback:
                     try:
                         avail = self.list_available_models()
-                        if avail and self.model_id not in avail:
+                        if avail and self.model_id not in avail and f"models/{self.model_id}" not in avail:
                             picked = self._pick_cloud_fallback_model(self.model_id)
                             if picked:
-                                self.model_id = picked
-                                AraniLLM._cloud_model_fallback[self.base_url] = picked
+                                self.model_id = picked.removeprefix("models/")
+                                AraniLLM._cloud_model_fallback[self.base_url] = self.model_id
                     except Exception:
                         pass
                 if self.model_id not in AraniLLM._announced:
@@ -259,16 +270,34 @@ class AraniLLM:
         self.base_url = endpoint
         self.client = OpenAI(base_url=endpoint, api_key="arani-local", timeout=120.0, max_retries=0)
 
+    _CLOUD_PRIORITY = ("gemini", "groq", "openrouter", "huggingface", "openai")
+
     @classmethod
-    def _detect_cloud_provider(cls, preferred: str | None = None) -> tuple[str, str, str, str] | None:
-        order = [preferred] if preferred else ["groq", "openrouter", "gemini", "huggingface", "openai"]
+    def _detect_cloud_provider(
+        cls,
+        preferred: str | None = None,
+        *,
+        exclude_urls: set[str] | None = None,
+        skip_rate_limited: bool = False,
+    ) -> tuple[str, str, str, str] | None:
+        excluded = {u.rstrip("/") for u in (exclude_urls or ())}
+        order = (preferred,) if preferred else cls._CLOUD_PRIORITY
+        first_available: tuple[str, str, str, str] | None = None
         for name in order:
             if name not in cls.CLOUD_PROVIDERS:
                 continue
             url, env_key, default_model = cls.CLOUD_PROVIDERS[name]
-            if os.environ.get(env_key, "").strip():
-                return name, url, env_key, default_model
-        return None
+            norm_url = url.rstrip("/")
+            if norm_url in excluded:
+                continue
+            if not os.environ.get(env_key, "").strip():
+                continue
+            candidate = (name, url, env_key, default_model)
+            if first_available is None:
+                first_available = candidate
+            if not cls.is_cloud_rate_limited(norm_url):
+                return candidate
+        return None if skip_rate_limited else first_available
 
     @classmethod
     def _validate_cloud_endpoint(cls, url: str) -> str:
@@ -357,6 +386,10 @@ class AraniLLM:
         print(f"[Arani] Using validated local endpoint fallback: {endpoint}")
         return endpoint
 
+    @property
+    def context_capacity(self):
+        return self._model_contexts.get((getattr(self, "base_url", ""), getattr(self, "model_id", "")))
+
     def list_available_models(self) -> list[str]:
         now = time.monotonic()
         cached = AraniLLM._models_cache
@@ -368,6 +401,20 @@ class AraniLLM:
         try:
             models = self.client.models.list()
             ids = [model.id for model in models.data]
+            for model in models.data:
+                key = (base, model.id)
+                self._model_contexts.pop(key, None)
+                self._model_tools.pop(key, None)
+                capabilities = getattr(model, "capabilities", None)
+                if isinstance(capabilities, dict):
+                    supported = capabilities.get("tools", capabilities.get("function_calling"))
+                    if isinstance(supported, bool):
+                        self._model_tools[key] = supported
+                for attr in ("context_length", "max_context_length", "context_window", "max_input_tokens"):
+                    size = getattr(model, attr, None)
+                    if type(size) is int and size > 0:
+                        self._model_contexts[key] = size
+                        break
             self.available_models = ids
             if base:
                 AraniLLM._models_cache = (now, base, list(ids))
@@ -538,16 +585,58 @@ class AraniLLM:
                 pass
             raise
 
+    def _fallback_from_cloud(self, kwargs: dict, *, exclude_urls: set[str], reason: str):
+        """Try the next unthrottled cloud provider (e.g. Gemini -> Groq), else local Foundry."""
+        alt = None
+        if getattr(self, "_allow_cloud_fallback", True):
+            alt = self._detect_cloud_provider(exclude_urls=exclude_urls, skip_rate_limited=True)
+        if alt is not None:
+            provider, url, env_key, default_model = alt
+            fb_url = self._validate_cloud_endpoint(url)
+            api_key = os.environ.get(env_key, "").strip()
+            fb_client = OpenAI(base_url=fb_url, api_key=api_key, timeout=120.0)
+            fb_model = AraniLLM._cloud_model_fallback.get(fb_url, default_model)
+            print(f"[CLOUD] {reason}; switching to {provider} ({fb_model}).")
+            logger.info("[LLM] Cloud fallback provider=%s model=%s", provider, fb_model)
+            try:
+                resp = fb_client.chat.completions.create(**dict(kwargs, model=fb_model))
+                self.last_model_used = fb_model
+                return resp
+            except Exception as fb_exc:
+                fb_msg = str(fb_exc).lower()
+                if "404" in fb_msg or "does not exist" in fb_msg:
+                    try:
+                        avail = [m.id for m in fb_client.models.list().data]
+                        skip = ("whisper", "orpheus", "guard", "tts", "embed")
+                        cands = [m for m in avail if m != fb_model and not any(s in m.lower() for s in skip)]
+                        picked = next(
+                            (m for pref in ("gpt-oss-120b", "qwen", "llama", "120b", "70b", "27b", "20b") for m in cands if pref in m.lower()),
+                            cands[0] if cands else None,
+                        )
+                        if picked:
+                            AraniLLM._cloud_model_fallback[fb_url] = picked
+                            resp = fb_client.chat.completions.create(**dict(kwargs, model=picked))
+                            self.last_model_used = picked
+                            return resp
+                    except Exception:
+                        pass
+                if any(tok in fb_msg for tok in ("429", "402", "rate limit", "quota", "resource_exhausted")):
+                    resp_obj = getattr(fb_exc, "response", None)
+                    delay = self._parse_rate_limit_delay(getattr(resp_obj, "headers", None), default_seconds=60.0)
+                    AraniLLM._cloud_rate_limit_until[fb_url] = time.time() + delay
+                return self._fallback_from_cloud(kwargs, exclude_urls=exclude_urls | {fb_url}, reason=f"{provider} unavailable")
+        local_llm = AraniLLM(role=self.role, force_local=True)
+        self.last_model_used = local_llm.model_id
+        print(f"[LOCAL] model={local_llm.model_id}")
+        logger.info("[LLM] Fallback local model=%s", local_llm.model_id)
+        with _local_generation_slot():
+            return local_llm._create_completion_with_autoload(dict(kwargs, model=local_llm.model_id))
+
     def _complete_with_recovery(self, kwargs: dict):
         current_id = str(kwargs.get("model", self.model_id))
         base_url = getattr(self, "base_url", "")
         if not self.is_local_endpoint() and time.time() < AraniLLM._cloud_rate_limit_until.get(base_url, 0.0):
-            local_llm = AraniLLM(role=self.role, force_local=True)
-            self.last_model_used = local_llm.model_id
-            print(f"[LOCAL] model={local_llm.model_id}")
-            logger.info("[LLM] Cloud cooldown active; using local model=%s", local_llm.model_id)
-            with _local_generation_slot():
-                return local_llm._create_completion_with_autoload(dict(kwargs, model=local_llm.model_id))
+            return self._fallback_from_cloud(kwargs, exclude_urls={base_url}, reason="Cloud cooldown active")
         if self.is_local_endpoint():
             prev = AraniLLM._active_local_model
             if prev and prev != current_id:
@@ -587,7 +676,8 @@ class AraniLLM:
             if self.is_local_endpoint() and "webgpu validation failed" in msg:
                 return self._reload_gpu_completion(current_id, kwargs)
             is_cloud_limit = (
-                "429" in msg or "rate limit" in msg
+                "429" in msg or "402" in msg or "rate limit" in msg
+                or "quota" in msg or "resource_exhausted" in msg
                 or "413" in msg or "request too large" in msg
                 or "tokens per minute" in msg or "too many tokens" in msg
                 or "context length" in msg
@@ -596,17 +686,12 @@ class AraniLLM:
                 resp_obj = getattr(exc, "response", None)
                 headers = getattr(resp_obj, "headers", None)
                 delay = self._parse_rate_limit_delay(headers, default_seconds=60.0)
-                if "429" in msg or "rate limit" in msg:
+                if any(tok in msg for tok in ("429", "402", "rate limit", "quota", "resource_exhausted")):
                     AraniLLM._cloud_rate_limit_until[base_url] = time.time() + delay
-                    print(f"[CLOUD] Rate limit hit; using local Foundry for {delay:.0f}s.")
+                    reason = f"Rate/quota limit hit ({delay:.0f}s cooldown)"
                 else:
-                    print(f"[CLOUD] Request too large for {current_id}; switching to local Foundry.")
-                local_llm = AraniLLM(role=self.role, force_local=True)
-                self.last_model_used = local_llm.model_id
-                print(f"[LOCAL] model={local_llm.model_id}")
-                logger.info("[LLM] Fallback local model=%s", local_llm.model_id)
-                with _local_generation_slot():
-                    return local_llm._create_completion_with_autoload(dict(kwargs, model=local_llm.model_id))
+                    reason = f"Request too large for {current_id}"
+                return self._fallback_from_cloud(kwargs, exclude_urls={base_url}, reason=reason)
             if not self.is_local_endpoint() and ("404" in msg or "does not exist" in msg or "notfounderror" in type(exc).__name__.lower()):
                 fallback = self._pick_cloud_fallback_model(current_id)
                 if fallback:
@@ -716,13 +801,17 @@ class AraniLLM:
                 )
             try:
                 from core.telemetry import record_telemetry
-                tok_in = (len(system_prompt) + sum(len(str(m.get("content", ""))) for m in messages)) // 4
+                sys_tok_in = len(system_prompt) // 4
+                msg_tok_in = sum(len(str(m.get("content", ""))) for m in messages) // 4
                 tok_out = len(str(out or "")) // 4
                 record_telemetry(
                     "llm_call",
                     provider="local" if self.is_local_endpoint() else "cloud",
                     model=self.model_id,
-                    tokens_in=tok_in,
+                    tokens_in=sys_tok_in + msg_tok_in,
+                    system_tokens_in=sys_tok_in,
+                    messages_tokens_in=msg_tok_in,
+                    tool_count=len(tools) if tools else 0,
                     tokens_out=tok_out,
                     latency_ms=round((time.perf_counter() - t0) * 1000.0, 1),
                     status="ok",
@@ -757,6 +846,8 @@ class AraniLLM:
         )
         if not self.is_local_endpoint() and not is_native_gemini:
             return self._chat_impl_openai(messages, system_prompt)
+        if is_native_gemini and AraniLLM.is_cloud_rate_limited(self.base_url):
+            return self._chat_impl_openai(messages, system_prompt)
         import asyncio
         from concurrent.futures import ThreadPoolExecutor
         import uuid
@@ -774,7 +865,7 @@ class AraniLLM:
         if is_native_gemini:
             if getattr(self, "_api_key", "") and not os.environ.get("GOOGLE_API_KEY"):
                 os.environ["GOOGLE_API_KEY"] = self._api_key
-            adk_model: object = self.model_id
+            adk_model: object = self.model_id.removeprefix("models/")
         else:
             try:
                 from google.adk.models.lite_llm import LiteLlm
@@ -829,6 +920,9 @@ class AraniLLM:
 
         self.last_model_used = self.model_id
         logger.info("[ADK] model=%s endpoint=%s", self.model_id, self.base_url)
+        adk_log = logging.getLogger("google_adk")
+        prev_level = adk_log.level
+        adk_log.setLevel(logging.CRITICAL)
         try:
             try:
                 asyncio.get_running_loop()
@@ -837,8 +931,15 @@ class AraniLLM:
             except RuntimeError:
                 return asyncio.run(_execute())
         except Exception as exc:
-            logger.warning("[ADK] Execution failed (%s); falling back to OpenAI/local path.", exc)
+            msg = str(exc).lower()
+            if is_native_gemini and any(tok in msg for tok in ("429", "402", "rate limit", "quota", "resource_exhausted")):
+                AraniLLM._cloud_rate_limit_until[self.base_url] = time.time() + 60.0
+                logger.info("[ADK] Cloud limit hit (%s); switching fallback.", self.model_id)
+            else:
+                logger.warning("[ADK] Execution failed (%s); falling back to OpenAI/local path.", exc)
             return self._chat_impl_openai(messages, system_prompt)
+        finally:
+            adk_log.setLevel(prev_level)
 
     def _chat_impl(
         self,
@@ -889,7 +990,8 @@ class AraniLLM:
             "temperature": temp,
             "max_tokens": toks,
         }
-        tool_schemas = self._openai_tool_schemas(tools)
+        key = (getattr(self, "base_url", ""), self.model_id)
+        tool_schemas = self._openai_tool_schemas(tools) if self._model_tools.get(key, True) else None
         if tool_schemas:
             kwargs["tools"] = tool_schemas
             kwargs["tool_choice"] = "auto"

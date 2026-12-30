@@ -70,12 +70,12 @@ class SchedulerStore:
             ).fetchall()
         return [ScheduledJob.from_dict(json.loads(row["data"])) for row in rows]
 
-    def pending_reminders(self, channel, target, *, timers_only=False, cancel_prefix=None):
+    def pending_reminders(self, channel, target, *, timers_only=False, cancel_prefix=None, undo_latest=False):
         """Select within one delivery identity and cancel only a unique pending match."""
         if not target and channel != "cli":
             return []
         with self._connect() as conn:
-            if cancel_prefix is not None:
+            if cancel_prefix is not None or undo_latest:
                 conn.execute("BEGIN IMMEDIATE")
             matches = []
             for row in conn.execute("SELECT data FROM scheduled_jobs"):
@@ -89,13 +89,27 @@ class SchedulerStore:
                         or not data["job_id"].startswith(cancel_prefix or "")):
                     continue
                 matches.append(ScheduledJob.from_dict(data))
-            if cancel_prefix is not None and len(matches) == 1:
+            if undo_latest and matches:
+                job = max(matches, key=lambda item: parse_datetime(item.created_at))
+                matches = [job] if job.last_run is None else []
+            if (cancel_prefix is not None or undo_latest) and len(matches) == 1:
                 job = matches[0]
                 job.update_status("cancelled")
                 job.enabled = False
                 conn.execute("UPDATE scheduled_jobs SET data = ? WHERE job_id = ?",
                              (json.dumps(job.to_dict()), job.job_id))
             return sorted(matches, key=lambda job: job.next_run or job.run_at or "")
+
+    def native_notices(self, target, message=None):
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("CREATE TABLE IF NOT EXISTS native_notices(target TEXT, message TEXT)")
+            if message is not None:
+                conn.execute("INSERT INTO native_notices VALUES(?,?)", (target, message))
+                return
+            rows = conn.execute("SELECT message FROM native_notices WHERE target=? ORDER BY rowid", (target,)).fetchall()
+            conn.execute("DELETE FROM native_notices WHERE target=?", (target,))
+            return [row[0] for row in rows]
 
     def delete_job(self, job_id):
         with self._connect() as conn:
@@ -104,7 +118,7 @@ class SchedulerStore:
             )
             return cursor.rowcount > 0
 
-    def claim_due_jobs(self, now, limit=10):
+    def claim_due_jobs(self, now, limit=10, *, reminder_target=None):
         if limit <= 0:
             return []
 
@@ -126,6 +140,12 @@ class SchedulerStore:
                 if not job.enabled or job.status != "pending":
                     continue
 
+                if reminder_target is not None and (
+                    job.metadata.get("payload_type") != "reminder"
+                    or job.metadata.get("delivery_channel") != "api"
+                    or job.metadata.get("delivery_target") != reminder_target
+                ):
+                    continue
                 due_value = job.next_run or job.run_at or job.created_at
                 if parse_datetime(due_value) > now_utc:
                     continue
@@ -437,10 +457,12 @@ class SchedulerStore:
                 job.status = "completed"
                 job.next_run = None
             elif job.schedule_type == "cron":
-                from croniter import croniter
+                from core.scheduler.nl_cron import next_calendar
                 job.status = "pending"
                 job.attempts = 0
-                next_dt = croniter(job.cron_expression, now_utc).get_next(datetime)
+                from core.scheduler.nl_cron import cron_zone
+                local = now_utc.astimezone(cron_zone(job.timezone))
+                next_dt = next_calendar(job.cron_expression, local, job.metadata)
                 job.next_run = next_dt.astimezone(timezone.utc).isoformat()
             else:
                 job.status = "pending"

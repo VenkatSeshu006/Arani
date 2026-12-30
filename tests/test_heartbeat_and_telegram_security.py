@@ -75,6 +75,9 @@ def test_resolve_nl_slash_intent():
     assert arani._resolve_nl_slash_intent("what skills do you have") == "/skills"
     assert arani._resolve_nl_slash_intent("show harness lessons") == "/harness"
     assert arani._resolve_nl_slash_intent("how do I connect telegram?") is None
+    assert arani._resolve_nl_slash_intent("Don't connect Gmail") is None
+    assert arani._resolve_nl_slash_intent("Check the code that connects Telegram") is None
+    assert arani._resolve_nl_slash_intent("Connect Gmail and write a setup guide") is None
     assert arani._resolve_nl_slash_intent("write a python function fibonacci") is None
     assert arani._resolve_nl_slash_intent("Alright how is my telegram bot doing") == "/status telegram"
 
@@ -157,3 +160,30 @@ def test_main_daemon_initializes_without_name_error(monkeypatch, tmp_path):
     assert len(env_loaded) == 1
     assert env_loaded[0] == Path(arani.__file__).resolve().parent
     assert len(uvicorn_calls) == 1
+
+
+def test_quiet_hours_and_delivery_notice(tmp_path, monkeypatch):
+    from datetime import datetime
+    from core.scheduler.models import ScheduledJob
+    from core.scheduler.store import SchedulerStore
+    from core.scheduler.engine import SchedulerEngine
+    from datetime import timezone
+    import core.heartbeat as module
+
+    now = datetime.now(timezone.utc)
+    store = SchedulerStore(tmp_path / "data" / "arani_scheduler.db")
+    job = ScheduledJob(name="private", task="private", run_at=now.isoformat(),
+                       metadata={"payload_type": "reminder", "delivery_channel": "unknown", "delivery_target": "1"})
+    store.save_job(job)
+    SchedulerEngine(store, lambda j: None).run_pending()
+    hb = ProactiveHeartbeat(tmp_path, config={"briefing": {"quiet_hours": "22:00-07:00"}})
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now if tz else datetime(2030, 1, 1, 23)
+    monkeypatch.setattr(module, "datetime", Clock)
+    assert hb.tick() is None
+    hb.config["briefing"]["quiet_hours"] = "invalid"
+    assert hb.tick() is None
+    brief = hb.tick(force=True)
+    assert "delivery failed" in brief and "private" not in brief

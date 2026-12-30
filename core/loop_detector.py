@@ -115,16 +115,7 @@ class LoopDetector:
         self.counts[signature] += 1
         self._action_seq.append(action)
 
-        changed: bool | None = None
-        if result is not None:
-            sig = _digest(result)
-            prev = self._last_sig.get(action)
-            changed = prev is None or sig != prev
-            self._last_sig[action] = sig
-            if changed:
-                self._unchanged_streak[signature] = 1
-            else:
-                self._unchanged_streak[signature] = self._unchanged_streak.get(signature, 0) + 1
+        changed = self.record_result(action, arguments, result) if result is not None else None
 
         self.history.append({
             "action": action,
@@ -139,9 +130,9 @@ class LoopDetector:
         """Record a post-execution result digest without double-counting the attempt."""
         signature = self.signature(action, arguments)
         sig = _digest(result)
-        prev = self._last_sig.get(action)
+        prev = self._last_sig.get(signature)
         changed = prev is None or sig != prev
-        self._last_sig[action] = sig
+        self._last_sig[signature] = sig
         if changed:
             self._unchanged_streak[signature] = 1
         else:
@@ -180,27 +171,6 @@ class LoopDetector:
         self._free_ran_nothing = 0
         self._action_seq: deque[str] = deque(maxlen=12)
         self._warned_cycles: set[str] = set()
-
-    def detect_ping_pong(self, min_period: int = 2, max_period: int = 3) -> str | None:
-        """Detect alternating tool-name cycles like A-B-A-B or A-B-C-A-B-C."""
-        seq = list(self._action_seq)
-        for period in range(min_period, max_period + 1):
-            if len(seq) >= period * 2:
-                tail = seq[-period:]
-                prev = seq[-2 * period : -period]
-                if tail == prev and len(set(tail)) > 1:
-                    return "->".join(tail)
-        return None
-
-    def check_cycle(self, *, warn_before_block: bool = True) -> dict[str, Any]:
-        """Check for ping-pong cycles with optional warn-before-block."""
-        cycle = self.detect_ping_pong()
-        if not cycle:
-            return {"blocked": False, "warned": False, "cycle": None}
-        if warn_before_block and cycle not in self._warned_cycles:
-            self._warned_cycles.add(cycle)
-            return {"blocked": False, "warned": True, "cycle": cycle}
-        return {"blocked": True, "warned": False, "cycle": cycle}
 
     def get_history(self) -> list[dict]:
         return [entry.copy() for entry in self.history]

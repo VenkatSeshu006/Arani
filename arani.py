@@ -51,17 +51,15 @@ _NL_SLASH_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"^\s*(?:show|list|what\s+(?:did\s+(?:you|arani)\s+learn|lessons))\b.{0,30}\b(?:learned|harness|lessons?)\s*[?.!]*$", re.I), "/harness"),
     (re.compile(r"^\s*(?:show|check|give\s+me|what(?:'s|\s+is))\s+(?:my\s+)?telemetry\s*[?.!]*$", re.I), "/telemetry"),
 )
+_SERVICE_NAMES = "|".join(map(re.escape, SUPPORTED_SERVICES))
 _NL_STATUS_RE = re.compile(
-    r"\b(?:how\s+is\s+(?:my|the)|is\s+(?:my|the)|check(?:\s+the)?|status\s+of(?:\s+my)?)\b.{0,40}\b("
-    + "|".join(sorted(SUPPORTED_SERVICES, key=len, reverse=True))
-    + r")\b",
-    re.I,
+    r"(?:how is|is|check|status of) (?:the |my )?" + "(" + _SERVICE_NAMES + ")"
+    + r"(?: bot| account| integration)?(?: doing| working| running| connected| status)?[?!.]*", re.I,
 )
 _NL_CONNECT_RE = re.compile(
-    r"\b(?:add|connect|set\s*up|setup|configure|link|integrate|enable)\b.{0,40}\b(gmail|"
-    + "|".join(sorted(SUPPORTED_SERVICES, key=len, reverse=True))
-    + r")\b",
-    re.I,
+    r"(?:add|connect|set up|setup|configure|link|integrate|enable) "
+    r"(?:me )?(?:to |with )?(?:my |the )?(gmail|" + _SERVICE_NAMES + ")"
+    + r"(?: bot| account| integration)?(?: to arani)?(?: now)?[?!.]*", re.I,
 )
 
 
@@ -91,11 +89,15 @@ def _resolve_nl_slash_intent(text: str) -> str | None:
     for pat, cmd in _NL_SLASH_RULES:
         if pat.match(raw):
             return cmd
-    ms = _NL_STATUS_RE.search(raw)
+    # Only translate a complete request. A service mentioned in a longer
+    # instruction is part of the agent's context.
+    request = re.sub(r"^(?:(?:hey|hi|alright|okay|please|can you|could you|would you|"
+                     r"let's|i want to)[, ]+)+", "", " ".join(raw.split()), flags=re.I)
+    ms = _NL_STATUS_RE.fullmatch(request)
     if ms:
         return f"/status {ms.group(1).lower()}"
-    m = _NL_CONNECT_RE.search(raw)
-    if m and not re.search(r"\b(?:how|what|why|explain|can\s+you\s+do)\b", raw, re.I):
+    m = _NL_CONNECT_RE.fullmatch(request)
+    if m:
         svc = m.group(1).lower()
         return f"/connect {svc}"
     return None
@@ -958,7 +960,11 @@ def _handle_slash_command(
         target_file = None if arg.isdigit() or not arg else arg
         from core.checkpoints import CheckpointManager
         cm = CheckpointManager(arani_root / "workspace" / "projects" / ".arani_checkpoints")
-        restored = cm.rollback(steps=steps, target_file=target_file)
+        try:
+            restored = cm.rollback(steps=steps, target_file=target_file)
+        except (ValueError, OSError) as exc:
+            console.print(f"Rollback stopped: {exc}", markup=False)
+            return True
         if restored:
             console.print(f"[green]/rollback: Restored {len(restored)} checkpoint(s).[/green]")
         else:
@@ -1763,8 +1769,9 @@ def main():
     load_local_env(Path(__file__).resolve().parent)
     import argparse
     parser = argparse.ArgumentParser(description="Arani Local AI Agent")
-    parser.add_argument("command", nargs="?", choices=["chat", "doctor", "status", "resume"], help="Optional subcommand (chat, doctor, status, resume)")
+    parser.add_argument("command", nargs="?", choices=["chat", "doctor", "status", "resume", "ui", "start", "stop"], help="Optional subcommand (chat, doctor, status, resume, ui, start, stop)")
     parser.add_argument("target", nargs="?", help="Task ID for 'arani resume <task_id>'")
+    parser.add_argument("--no-browser", "-NoBrowser", action="store_true", help="Start the UI without opening a browser")
     parser.add_argument("--reply", help="Optional user reply when resuming a needs_input task")
     parser.add_argument("--json", action="store_true", help="Output JSON for doctor/status")
     parser.add_argument("--resume", metavar="SESSION", nargs="?", const="latest",
@@ -1773,6 +1780,20 @@ def main():
     parser.add_argument("--mcp-serve", action="store_true", help="Serve Arani tools via MCP stdio")
     parser.add_argument("-w", "--worktree", metavar="PATH", help="Run inside an isolated git worktree at PATH")
     args = parser.parse_args()
+
+    if args.command in {"ui", "start", "stop"}:
+        import shutil as _shutil
+        import subprocess as _sp
+        root = Path(__file__).resolve().parent
+        script = root / ("Stop-Arani-UI.ps1" if args.command == "stop" else "Start-Arani-UI.ps1")
+        if not script.is_file():
+            console.print(f"[red]Missing UI launcher script: {script}[/red]")
+            return
+        shell = "pwsh" if _shutil.which("pwsh") else "powershell.exe"
+        cmd = [shell, "-NoProfile", "-File", str(script)]
+        if args.command in {"ui", "start"} and args.no_browser:
+            cmd.append("-NoBrowser")
+        raise SystemExit(_sp.run(cmd, cwd=str(root), check=False).returncode)
 
     if args.command == "resume":
         if not args.target:

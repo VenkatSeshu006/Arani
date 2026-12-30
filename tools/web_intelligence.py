@@ -350,14 +350,34 @@ class WebIntelligence:
         short = " ".join(w for w in words if w.lower() not in cls._FILLER)[:120]
         return [v for v in dict.fromkeys([core, short]) if v]
 
+    _RECENCY_CUE = re.compile(r"\b(?:today|latest|trending|recent|news|this\s+week|202[5-9])\b", re.IGNORECASE)
+
     def search_with_variants(self, query: str, max_results: int = 5) -> dict:
+        variants = self.search_variants(query) or [query]
         last_res: dict = {"success": False, "query": query, "error": "Search failed."}
-        for variant in self.search_variants(query) or [query]:
+        for variant in variants:
             res = self.web_search(variant, max_results=max_results)
             if isinstance(res, dict) and res.get("results"):
                 return res
             if isinstance(res, dict):
                 last_res = res
+        if self._RECENCY_CUE.search(str(query or "")):
+            news_res = self.search_news(variants[-1], max_results=max_results)
+            if isinstance(news_res, dict) and news_res.get("results"):
+                return {
+                    **news_res,
+                    "query": query,
+                    "result_count": len(news_res["results"]),
+                    "results": [
+                        {
+                            "title": r.get("title", ""),
+                            "url": r.get("url", ""),
+                            "snippet": r.get("snippet", ""),
+                            **({"date": r["date"]} if r.get("date") else {}),
+                        }
+                        for r in news_res["results"]
+                    ],
+                }
         return last_res
 
     def web_search(self, query: str, max_results: int = 5) -> dict:
@@ -476,7 +496,14 @@ class WebIntelligence:
                 if len(results) >= max(1, min(int(max_results), 10)):
                     break
         except Exception as exc:
+            rss = self.news_feed(query.strip(), max_results=max(1, min(int(max_results), 10)))
+            if rss.get("results"):
+                return {**rss, "source": "google_news_rss"}
             return {"success": False, "error": str(exc)}
+        if not results:
+            rss = self.news_feed(query.strip(), max_results=max(1, min(int(max_results), 10)))
+            if rss.get("results"):
+                return {**rss, "source": "google_news_rss"}
         return {"success": True, "results": results, "content_is_untrusted": True}
 
     def research_topic(self, query: str, max_sources: int = 3) -> dict:

@@ -17,7 +17,6 @@ class ResearchWorkflow:
     MAX_SOURCES = 5
 
     CITATION_PATTERN = re.compile(r"\[(S\d+)\]")
-    _NUM = re.compile(r"\$?\d[\d,]*(?:\.\d+)?")
 
     SYSTEM_PROMPT = (
         "You are Arani's research analyst. Analyze supplied web source material. "
@@ -142,7 +141,8 @@ class ResearchWorkflow:
 
     @staticmethod
     def _normalize_quote(text):
-        return " ".join(text.split()).casefold() if isinstance(text, str) else ""
+        from core.verification.source_check import normalize_for_match
+        return normalize_for_match(text) if isinstance(text, str) else ""
 
     def _review_claim_support(self, report, sources):
         claims = self._report_claims(report)
@@ -239,17 +239,25 @@ class ResearchWorkflow:
 
     def _check_claims_cheap(self, report, source_texts):
         claims = self._report_claims(report)
-        by_id = {s["id"]: s["content"].replace(",", "").casefold() for s in source_texts}
+        def numbers(text):
+            return {n.replace(",", "") for n in re.findall(
+                r"(?<!\w)[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?", text)}
+
+        by_id = {s["id"]: numbers(s["content"]) for s in source_texts}
+        passages = {s["id"]: self._normalize_quote(s["content"]) for s in source_texts}
         audited, verdicts = [], []
         for c in claims:
             text = self.CITATION_PATTERN.sub("", c["text"])
-            nums = [n.strip("$").replace(",", "") for n in self._NUM.findall(text)]
-            nums = [n for n in nums if len(n) >= 2]
-            if not nums:
+            nums = numbers(text)
+            quotes = re.findall(r'["“]([^"”\n]+)["”]', text)
+            if not nums and not quotes:
                 audited.append({**c, "verdict": "unchecked"})
                 continue
-            hay = " ".join(by_id.get(s, "") for s in c["source_ids"])
-            ok = bool(c["source_ids"]) and all(n.casefold() in hay for n in nums)
+            ids = c["source_ids"]
+            available = set().union(*(by_id.get(key, set()) for key in ids))
+            ok = bool(ids) and nums <= available and all(
+                any(self._normalize_quote(q) in passages.get(key, "") for key in ids) for q in quotes
+            )
             verdict = "supported" if ok else "insufficient"
             verdicts.append(verdict)
             audited.append({**c, "verdict": verdict})
@@ -299,7 +307,16 @@ class ResearchWorkflow:
                 "content_is_untrusted": True,
             }
 
-        results = collection.get("results", [])[:max_sources]
+        from urllib.parse import urldefrag
+        results, seen = [], set()
+        for candidate in collection.get("results", []):
+            url = urldefrag(candidate.get("url") or "").url
+            if not url or url in seen:
+                continue
+            seen.add(url)
+            results.append(candidate)
+            if len(results) == max_sources:
+                break
         sources_found = collection.get("result_count", len(results))
         sources_found = max(int(sources_found or 0), len(results))
 
@@ -307,8 +324,14 @@ class ResearchWorkflow:
         source_texts = []
         total_chars = 0
 
+        def retrieve(fetch, url):
+            try:
+                return fetch(url)
+            except (TimeoutError, OSError, RuntimeError) as exc:
+                return {"success": False, "error": type(exc).__name__}
+
         with ThreadPoolExecutor(max_workers=3) as pool:
-            pages = list(pool.map(lambda r: self.web.fetch_webpage(r.get("url", "")), results))
+            pages = list(pool.map(lambda r: retrieve(self.web.fetch_webpage, r["url"]), results))
 
         for index, result in enumerate(results, 1):
             source_id = f"S{index}"
@@ -329,7 +352,7 @@ class ResearchWorkflow:
             if not content or (len(content) < 500 and re.search(
                     r"(?:enable|requires?) javascript|javascript (?:is )?required", content, re.I)):
                 content = ""
-                rendered = self.browser.render_webpage(source["url"])
+                rendered = retrieve(self.browser.render_webpage, source["url"])
                 if rendered.get("success"):
                     content = rendered.get("content", "")
                     source["retrieval_method"] = "browser"

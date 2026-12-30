@@ -101,7 +101,26 @@ class ModelRouter:
         recent.append(status == "completed")
         del recent[:-5]
 
-    def select_model(self, request_type: RequestType, task: str | None = None) -> str:
+    HEAVY_TASK_FEATURES = frozenset({
+        "coding",
+        "files",
+        "document_generation",
+        "desktop_automation",
+        "advanced_desktop",
+        "web_automation",
+        "web_research_deep",
+        "plugins",
+        "skills",
+    })
+
+    def select_model(
+        self,
+        request_type: RequestType,
+        task: str | None = None,
+        *,
+        feature: str | None = None,
+        require_heavy_feature: bool = False,
+    ) -> str:
         """Select a configured tier, optionally routing simple low-risk tasks down-tier."""
         self.last_route = {"request_type": request_type.value, "adaptive": False, "reason": "configured default"}
         if self.switching_enabled and request_type == RequestType.TASK and self.adaptive_enabled and task:
@@ -138,6 +157,20 @@ class ModelRouter:
             return self.chat_model
 
         if request_type == RequestType.TASK:
+            needs_heavy = self.auto_load_task_model and (
+                not require_heavy_feature
+                or str(feature or "").lower() in self.HEAVY_TASK_FEATURES
+            )
+            if not needs_heavy:
+                self.current_model = self.chat_model
+                self.pending_model_switch = None
+                self.last_route = {
+                    "request_type": request_type.value,
+                    "adaptive": False,
+                    "reason": "no heavy task feature detected; retain warm chat model",
+                }
+                self._record("keep_chat_model", request_type.value, self.chat_model)
+                return self.chat_model
             # Keep chat model active until execution confirms switching to heavy task model.
             self.pending_model_switch = self.task_model
             self._record("prepare_task", request_type.value, self.chat_model)

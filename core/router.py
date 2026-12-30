@@ -25,10 +25,28 @@ _CHAT_FAST_PATTERN = re.compile(
     r"understood|i\s+see|fair\s+enough|good\s+point|well\s+said|noted|appreciate\s+(?:it|that)|"
     r"(?:(?:ok|okay|alright|yes|yeah|yep|sure),?\s+)?(?:that\s+)?(?:makes\s+sen[sc]e|helps(?:\s+a\s+lot)?|works\s+for\s+me)|"
     r"how\s+are\s+you(?:\s+doing)?|what'?s\s+up|who\s+are\s+you|what(?:\s+is|'s)\s+your\s+name|"
-    r"how\s+is\s+(?:everything|it)\s+going.*|tell\s+me\s+something\s+i\s+don'?t\s+know|"
+    r"how\s+is\s+(?:everything|it)\s+going|tell\s+me\s+something\s+i\s+don'?t\s+know|"
     r"bye|goodbye|see\s+you|later|"
     r"tell\s+me\s+a\s+joke|joke|ignore\s+that|ingore\s+that|ingnre\s+that|never\s*mind"
     r")[\s!?.]*$",
+    re.IGNORECASE,
+)
+
+_IMPERATIVE_REQUEST_PATTERN = re.compile(
+    r"(?:\b(?:can|could|would|will)\s+you\b|\bplease\b|\bhelp\s+me\b|"
+    r"\bi\s+(?:need|want)\s+(?:you\s+to|a\s+reminder|to\s+(?:build|create|fix|make|write|run|schedule))\b|"
+    r"(?:^|[,.;]\s+)(?:create|build|make|write|add|edit|modify|update|fix|debug|run|execute|test|"
+    r"refactor|delete|remove|search|find|check|open|launch|install|schedule|remind)\b|"
+    r"\b(?:remind\s+me|set\s+(?:a\s+)?reminder)\b)",
+    re.IGNORECASE,
+)
+
+# First-person bio, routine, or capability statements (e.g. "I wake up...", "also I am a freelancer. I can build things")
+_SELF_CONTEXT_PATTERN = re.compile(
+    r"^\s*(?:(?:also|and|btw|by\s+the\s+way|fyi|just\s+so\s+you\s+know|for\s+context)[, ]+)*"
+    r"i(?:\s+(?:am|work|wake\s+up|start\s+my\s+day|attend|live|study|usually|normally|always|"
+    r"sometimes|often|typically|generally|have\s+a|can\s+(?:build|make|code|write|design|create|"
+    r"deliver|help|handle)|like\s+to|love\s+to|prefer\s+to|tend\s+to)|'m)\b",
     re.IGNORECASE,
 )
 
@@ -76,7 +94,7 @@ _FILE_OR_PATH_PATTERN = re.compile(
 _WORKSPACE_CODING_TASK_PATTERN = re.compile(
     r"(?:"
     r"\b(?:create|write|make|build|add|edit|modify|update|fix|debug|run|execute|test|refactor|delete|remove)\b"
-    r".{0,80}\b(?:python|script|file|files|code|function|method|class|module|program|project|pytest|tests?|workspace|\w+\.(?:py|js|ts|jsx|tsx|json|yaml|yml|toml|md|txt|csv|sh|ps1))\b|"
+    r".{0,80}\b(?:python|script|file|files|code|function|method|class|module|program|project|app|application|dashboard|website|pytest|tests?|workspace|\w+\.(?:py|js|ts|jsx|tsx|json|yaml|yml|toml|md|txt|csv|sh|ps1))\b|"
     r"\b(?:list|show|read|open|inspect|view|check|tell\s+(?:me\s+)?what(?:'s|\s+is|\s+we)?)\b"
     r".{0,80}\b(?:files?|folders?|director(?:y|ies)|projects?|workspace|repo|repository|codebase|inside\s+\S+|\w+\.(?:py|js|ts|jsx|tsx|json|yaml|yml|toml|md|txt|csv|sh|ps1))\b|"
     r"\b(?:what(?:'s|\s+is)|show)\s+inside\b|"
@@ -137,8 +155,53 @@ _WEB_AUTOMATION_PATTERN = re.compile(
 )
 
 
+def outer_request(text: str) -> dict | None:
+    """Resolve the requested operation before looking at words in its subject."""
+    request = re.sub(r"^(?:(?:hey|hi|arani|please|can you|could you|would you)[, ]+)+",
+                     "", text.strip(), flags=re.I)
+    negated = re.match(r"^(?:don['\u2019]?t|do not|never)\s+", request, re.I)
+    explanation = re.match(
+        r"^(?:explain|teach me|how (?:to|do i|can i|would i|does)|"
+        r"what (?:does|would)|why (?:did|does|would))\b", request, re.I,
+    )
+    if negated or explanation:
+        # Leave a separate positive instruction intact for the agent.
+        if re.search(r"(?:[,;.!?]|\b(?:then|also|and|instead|but))\s+(?:please\s+)?"
+                     r"(?:open|launch|install|set|remind|" + _ACTION_HINT_PATTERN.pattern + r")\b", request, re.I):
+            return None
+        if negated:
+            return {"intent": "QUESTION", "reason": "Negated instruction."}
+        if not _FILE_OR_PATH_PATTERN.search(request) and not re.search(
+            r"https?://|\b(?:my|our) (?:inbox|calendar|account|emails?|files?|repo|workspace)\b", request, re.I
+        ):
+            return {"intent": "QUESTION", "reason": "Explanation requested."}
+
+    local = _FILE_OR_PATH_PATTERN.search(request) or re.search(
+        r"\b(?:codebase|workspace|repo|repository|git (?:log|diff|status)|"
+        r"(?:my|our|this|local|current) (?:project|files?|folders?|changes|commits?))\b", request, re.I,
+    )
+    if (local and re.match(r"^(?:review|inspect|check|search|find|look up|look for|show|list|read)\b", request, re.I)
+            and not re.search(r"https?://|\b(?:github|online|internet|web)\b", request, re.I)):
+        return {"intent": "TASK", "feature": "coding", "reason": "Local workspace lookup."}
+    return None
+
+
 class AraniRouter:
     VALID_INTENTS = {"CHAT", "QUESTION", "TASK", "CLARIFY"}
+    VALID_FEATURES = frozenset({
+        "web_research",
+        "web_research_deep",
+        "connected_services",
+        "coding",
+        "files",
+        "document_generation",
+        "desktop_automation",
+        "advanced_desktop",
+        "web_automation",
+        "scheduler",
+        "plugins",
+        "skills",
+    })
 
     def __init__(self, llm: AraniLLM | None = None):
         self._llm = llm
@@ -158,6 +221,7 @@ class AraniRouter:
         text = str(user_input or "").strip()
         # Wrap return with deterministic lane (L0..L4)
         res = self.match_rules(text) or self._classify_inner(text)
+        res.setdefault("fallback", False)
         res.setdefault("lane", self.assign_lane(res, text))
         return res
 
@@ -184,6 +248,9 @@ class AraniRouter:
         # Zero-latency deterministic CHAT path (never wastes multi-agent pipelines on 'hi')
         if _CHAT_FAST_PATTERN.match(text) or _LANGUAGE_FOLLOWUP.fullmatch(text.strip()):
             return {"intent": "CHAT", "reason": "Greeting or casual social interaction."}
+
+        if route := outer_request(text):
+            return route
 
         # Deterministic scheduler / reminder path -> TASK
         if _SCHEDULER_FAST_PATTERN.search(text) or re.search(
@@ -226,21 +293,42 @@ class AraniRouter:
         ):
             return {"intent": "QUESTION", "reason": "Memory or past-session recall question."}
 
-        # Live-data queries against connected services/stores -> tool-enabled TASK (never tool-less QUESTION).
-        if (
+        # Live-data queries against personal connected services/stores -> tool-enabled TASK.
+        # Require a personal/account cue for generic service names (github/linear/slack/etc.) so
+        # public web queries and conceptual questions fall through to web_research or the LLM router.
+        _has_personal_cue = bool(
             re.search(
-                r"\b(?:summari[sz]e|list|show|check|fetch|pull|sync|read|count|get|find|how\s+many|what(?:'s|\s+is|\s+are)|status\s+of|update|track)\b",
+                r"\b(?:my|our|connected|access|sync|crm|pipeline|deals?|contacts?|leads?|inbox|"
+                r"unread\s+(?:e-?mails?|mails?)|bills?|renewals?|deliver(?:y|ies)|deadlines?|"
+                r"watchlists?|connectors?|connections?)\b",
+                text,
+                re.IGNORECASE,
+            )
+        )
+        _is_public_web_query = bool(
+            re.search(r"\b(?:trending|popular|top\s+\d+|latest\s+(?:news|projects?|repos?|releases?))\b", text, re.IGNORECASE)
+            and not re.search(r"\b(?:my|our|connected|access|sync)\b", text, re.IGNORECASE)
+        )
+        if (
+            not _is_public_web_query
+            and _has_personal_cue
+            and re.search(
+                r"\b(?:summari[sz]e|list|show|check|fetch|pull|sync|read|count|get|find|how\s+many|"
+                r"what(?:'s|\s+is|\s+are)|which|do\s+you\s+have\s+(?:access|connection)|can\s+you\s+(?:see|access|read|find)|"
+                r"status\s+of|update|track)\b",
                 text,
                 re.IGNORECASE,
             )
             and re.search(
-                r"\b(?:notion|crm|pipeline|deals?|contacts?|leads?|inbox|unread\s+(?:e-?mails?|mails?)|bills?|renewals?|deliver(?:y|ies)|deadlines?|watchlists?|connectors?|connections?)\b",
+                r"\b(?:notion|crm|pipeline|deals?|contacts?|leads?|inbox|unread\s+(?:e-?mails?|mails?)|"
+                r"bills?|renewals?|deliver(?:y|ies)|deadlines?|watchlists?|connectors?|connections?|"
+                r"gmail|slack|github|linear|calendar|workspaces?)\b",
                 text,
                 re.IGNORECASE,
             )
             and not re.search(r"\b(?:how\s+(?:to|do\s+i)|explain|what\s+is\s+(?:a|an)\b)", text, re.IGNORECASE)
         ):
-            return {"intent": "TASK", "reason": "Live connected-service data query requires tool execution."}
+            return {"intent": "TASK", "feature": "connected_services", "reason": "Live connected-service data query requires tool execution."}
 
         # Require a control verb or an explicit browser/tab/playback inspection query (never just "next", "quality", "resume").
         command = re.sub(r"^(?:(?:hey|arani|please|can you|could you|would you|help me)[, ]+)*", "",
@@ -289,10 +377,10 @@ class AraniRouter:
                 return {"intent": "TASK", "feature": "web_research_deep", "reason": "Deep research request."}
             return {"intent": "TASK", "feature": "web_research", "reason": "Search request detected."}
 
-        # Current-year / live-fact queries ("delimitation bill 2026", "latest ...") -> web_research TASK
+        # Current-year / live-fact / trending queries ("delimitation bill 2026", "trending projects on github today") -> web_research TASK
         if (
             re.search(
-                r"\b(?:202[5-9]|latest|recent|this\s+week|last\s+hour)\b",
+                r"\b(?:202[5-9]|latest|recent|trending|this\s+week|last\s+hour)\b",
                 text,
                 re.IGNORECASE,
             )
@@ -301,13 +389,6 @@ class AraniRouter:
             and not _DOCUMENT_GENERATION_PATTERN.search(text)
         ):
             return {"intent": "TASK", "feature": "web_research", "reason": "Current or live-information query."}
-
-        # A topic can contain action nouns ("test failures") without authorizing work.
-        if (re.match(r"^(?:(?:can you|please|could you)\s+)*explain\b", text, re.I)
-                and not _FILE_OR_PATH_PATTERN.search(text)
-                and not re.search(r"\b(?:then|also|and)\s+(?:please\s+)?" + _ACTION_HINT_PATTERN.pattern, text, re.I)
-                and not _WORKSPACE_CODING_TASK_PATTERN.search(text)):
-            return {"intent": "QUESTION", "reason": "Explanation requested."}
 
         # Instant deterministic QUESTION path for conceptual / informational / self-knowledge queries
         if (
@@ -383,51 +464,41 @@ class AraniRouter:
 
         if re.search(r"\b(?:search|look up|find) (?:for )?(?:the )?(?:latest )?news\b", text, re.I):
             return {"intent": "TASK", "feature": "web_research", "reason": "News lookup requested."}
+
+        # First-person bio / routine / capability statement without an imperative request -> CHAT
+        if (
+            _SELF_CONTEXT_PATTERN.search(text)
+            and not _FILE_OR_PATH_PATTERN.search(text)
+            and not _IMPERATIVE_REQUEST_PATTERN.search(text)
+            and "?" not in text
+        ):
+            return {"intent": "CHAT", "reason": "Personal context or routine statement.", "fallback": False}
         return None
 
     def _classify_inner(self, text: str) -> dict:
         system_prompt = """
 You are Arani's intent classification system.
 
-Classify the user's input into exactly one of these categories:
+Classify the user's input into exactly one intent and one optional feature:
 
-CHAT:
-Greetings, casual conversation, thanks, jokes, small talk, or social interaction.
-Examples: "Hi", "Hello Arani", "How are you?", "Good morning".
+Intents:
+- CHAT: Greetings, thanks, jokes, small talk, or personal bio/routine statements (e.g., "Hi", "I am a freelancer and I can build things", "I wake up at 9 am").
+- QUESTION: Stable explanations, comparisons, or conceptual advice needing no live web lookup or tools (e.g., "What is Python?", "How does a hash table work?", "Compare linear algebra and calculus").
+- TASK: Actual requests to do work or fetch live info using tools: current web research, checking the user's connected accounts, coding/files, documents, desktop control, scheduling, or plugins/skills.
+- CLARIFY: Ambiguous or incomplete action requests.
 
-QUESTION:
-The user wants a stable explanation, advice, or conceptual answer that does not
-need current external information or any action in the available tools.
-Examples: "What is Python?", "Explain Docker", "How does a hash table work?"
+Features (only when intent is TASK; otherwise "none"):
+web_research | web_research_deep | connected_services | coding | files | document_generation | desktop_automation | advanced_desktop | web_automation | scheduler | plugins | skills | none
 
-TASK:
-The user requests work that needs an available tool: coding or file work,
-testing, current web research, project inspection, managing Arani scheduled tasks,
-managing explicitly requested local memories, or an enabled integration.
-Do not assume a capability exists when its tool is unavailable; Arani will
-check the tools it actually has before acting.
+Contrasting examples:
+- "I am a freelancer, I can build solutions" -> {"intent":"CHAT","feature":"none","reason":"Self-description, not a request."}
+- "Top 3 trending repos on GitHub today" -> {"intent":"TASK","feature":"web_research","reason":"Public live web query."}
+- "Do you have access to my Notion workspace?" -> {"intent":"TASK","feature":"connected_services","reason":"Personal connected account query."}
+- "Fix the bug in app.py" -> {"intent":"TASK","feature":"coding","reason":"Workspace code edit."}
+- "Which Slack features help async teams?" -> {"intent":"QUESTION","feature":"none","reason":"General conceptual question."}
 
-CLARIFY:
-The request is ambiguous, incomplete, or you cannot confidently determine
-whether the user wants a coding action performed.
-
-IMPORTANT RULES:
-- Greetings must NEVER be classified as TASK.
-- Stable conceptual questions must NEVER be classified as TASK.
-- Requests to search, verify current information, or perform an action are TASK.
-- Do not interpret a question as permission to change files or contact others.
-- If unsure, choose CLARIFY.
-- Do not perform the task. Only classify the intent.
-
-Return exactly one JSON object with this structure:
-
-{
-    "intent": "CHAT",
-    "reason": "Brief explanation"
-}
-
-The intent must be one of:
-CHAT, QUESTION, TASK, CLARIFY
+Return exactly one JSON object:
+{"intent": "CHAT", "feature": "none", "reason": "Brief explanation"}
 """
 
         prompt = f"Classify this user input:\n\n{text}"
@@ -453,10 +524,14 @@ CHAT, QUESTION, TASK, CLARIFY
             if intent == "CLARIFY" and not self._is_vague_request(text):
                 return {"intent": "CHAT", "reason": "Conversational message without an ambiguous task."}
 
-            return {
+            out = {
                 "intent": intent,
                 "reason": result.get("reason", ""),
             }
+            feature = str(result.get("feature") or "").strip().lower()
+            if intent == "TASK" and feature in self.VALID_FEATURES:
+                out["feature"] = feature
+            return out
 
         except Exception as exc:
             return {
@@ -468,11 +543,19 @@ CHAT, QUESTION, TASK, CLARIFY
     def _fallback_classify(text: str, default_reason: str) -> dict:
         """Deterministic fallback when the classifier output is missing or invalid."""
         if _WEB_RESEARCH_FAST_PATTERN.search(text):
-            return {"intent": "TASK", "feature": "web_research", "reason": "Web research request detected."}
+            return {"intent": "TASK", "feature": "web_research", "reason": "Web research request detected.", "fallback": True}
+        is_self_context = bool(
+            _SELF_CONTEXT_PATTERN.search(text)
+            and not _IMPERATIVE_REQUEST_PATTERN.search(text)
+            and not _FILE_OR_PATH_PATTERN.search(text)
+            and "?" not in text
+        )
+        if is_self_context:
+            return {"intent": "CHAT", "reason": "Personal context or routine statement fallback.", "fallback": True}
         if _ACTION_HINT_PATTERN.search(text) or _FILE_OR_PATH_PATTERN.search(text):
-            return {"intent": "TASK", "feature": "coding", "reason": "Action or file reference detected in fallback."}
+            return {"intent": "TASK", "feature": "coding", "reason": "Action or file reference detected in fallback.", "fallback": True}
         if re.search(r"\b(?:joke|ignore|ingore|ingnre|nevermind|never\s+mind)\b", text, re.IGNORECASE):
-            return {"intent": "CHAT", "reason": "Casual chat or cancel turn fallback."}
+            return {"intent": "CHAT", "reason": "Casual chat or cancel turn fallback.", "fallback": True}
         if "?" in text or re.search(
             r"\b(?:tell\s+(?:me|what)|what(?:'s|\s+is|\s+are|\s+the)?|how\s+(?:many|much|do|does|can|to)|"
             r"why|who|when|where|which|you\s+know\b|can\s+you\s+(?:tell|explain)|could\s+you\s+(?:tell|explain)|"
@@ -480,10 +563,10 @@ CHAT, QUESTION, TASK, CLARIFY
             text,
             re.IGNORECASE,
         ):
-            return {"intent": "QUESTION", "reason": "Informational query fallback."}
-        if AraniRouter._is_vague_request(text):
-            return {"intent": "CLARIFY", "reason": default_reason}
-        return {"intent": "CHAT", "reason": "Conversational message fallback."}
+            return {"intent": "QUESTION", "reason": "Informational query fallback.", "fallback": True}
+        if not is_self_context and AraniRouter._is_vague_request(text):
+            return {"intent": "CLARIFY", "reason": default_reason, "fallback": True}
+        return {"intent": "CHAT", "reason": "Conversational message fallback.", "fallback": True}
 
     @staticmethod
     def _is_vague_request(text: str) -> bool:

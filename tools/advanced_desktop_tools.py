@@ -31,14 +31,14 @@ class WindowManager:
         if os.name == "posix" and os.getenv("DISPLAY") and shutil.which("xdotool"):
             return "xdotool"
         try:
-            import pygetwindow
-            return "pygetwindow"
+            if os.name == "nt":
+                import win32gui
+                return "win32gui"
         except ImportError:
             pass
-        
         try:
-            import win32gui
-            return "win32gui"
+            import pygetwindow
+            return "pygetwindow"
         except ImportError:
             pass
         
@@ -107,21 +107,107 @@ class WindowManager:
         return {"success": False, "error": "No active window"}
     
     @staticmethod
-    def _find_win32_windows(title: str) -> List[Tuple[int, str]]:
-        """Return [(hwnd, window_title), ...] matching title case-insensitively."""
+    def _window_owner(hwnd):
+        import win32api
+        import win32process
+        pid = win32process.GetWindowThreadProcessId(hwnd)[1]
+        if pid == os.getpid():
+            return None
+        try:
+            handle = win32api.OpenProcess(0x1000, False, pid)
+            try:
+                return os.path.basename(win32process.GetModuleFileNameEx(handle, 0)).casefold()
+            finally:
+                handle.Close()
+        except win32api.error:
+            return ""
+
+    @classmethod
+    def _find_win32_windows(cls, title: str) -> List[Tuple[int, str]]:
         import win32gui
 
-        needle = title.casefold()
-        matches: List[Tuple[int, str]] = []
+        needle = title.strip().casefold()
+        exe = _WINDOWS_APP_ALIASES.get(needle, needle if needle.endswith(".exe") else "")
+        by_name, by_owner = [], []
 
         def callback(hwnd, _):
-            if win32gui.IsWindowVisible(hwnd):
-                wtitle = win32gui.GetWindowText(hwnd)
-                if wtitle and needle in wtitle.casefold():
-                    matches.append((hwnd, wtitle))
+            if not win32gui.IsWindowVisible(hwnd):
+                return
+            label = win32gui.GetWindowText(hwnd).strip()
+            if not label or label.casefold() == "arani":
+                return
+            owner = cls._window_owner(hwnd)
+            if owner is None:
+                return
+            if exe and owner == exe:
+                by_owner.append((hwnd, label))
+            elif needle in label.casefold() and (not exe.endswith(".exe") or not owner or needle == label.casefold()):
+                by_name.append((hwnd, label))
 
-        win32gui.EnumWindows(callback, None)
-        return matches
+        if needle:
+            win32gui.EnumWindows(callback, None)
+        return cls._prefer_exact(by_owner or by_name, title)
+
+    def place_window(self, title: str, position: str, monitor: int | None = None):
+        """Move one uniquely identified window inside a monitor's usable work area."""
+        if os.name != "nt":
+            return {"success": False, "error": "Window placement requires Windows."}
+        try:
+            import win32api
+            import win32gui
+            import win32con
+            matches = self._find_win32_windows(title)
+            if len(matches) != 1:
+                return {"success": False, "error": "Specify a unique open window.",
+                        "matches": [label for _, label in matches[:10]]}
+            hwnd, label = matches[0]
+            if monitor is None:
+                info = win32api.GetMonitorInfo(win32api.MonitorFromWindow(hwnd, 2))
+            else:
+                screens = [win32api.GetMonitorInfo(item[0]) for item in win32api.EnumDisplayMonitors()]
+                screens.sort(key=lambda screen: (not (screen["Flags"] & 1), screen["Monitor"]))
+                if not 1 <= monitor <= len(screens):
+                    return {"success": False, "error": f"Choose monitor 1 through {len(screens)}."}
+                info = screens[monitor - 1]
+            x, y, right, bottom = info["Work"]
+            if position not in {"left", "right", "center"}:
+                raise ValueError("Choose left, right or center.")
+            if win32gui.GetWindowText(hwnd).strip() != label:
+                raise ValueError("The target window changed.")
+            if win32gui.IsIconic(hwnd) or win32gui.GetWindowPlacement(hwnd)[1] == win32con.SW_MAXIMIZE:
+                win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+            width, height = right - x, bottom - y
+            if position == "center":
+                a, b, c, d = win32gui.GetWindowRect(hwnd)
+                width, height = min(width, c-a), min(height, d-b)
+                x, y = (x+right-width)//2, (y+bottom-height)//2
+            elif position == "left":
+                width //= 2
+            else:
+                x += width // 2
+                width = right - x
+            win32gui.MoveWindow(hwnd, x, y, width, height, True)
+            if not self._verified(lambda: win32gui.GetWindowRect(hwnd) == (x, y, x+width, y+height)):
+                return {"success": False, "error": "The application did not accept the requested placement."}
+            return {"success": True, "title": label, "position": position, "bounds": [x, y, width, height]}
+        except Exception as exc:
+            return {"success": False, "error": str(exc)}
+
+    @staticmethod
+    def _prefer_exact(matches, title):
+        def name(item):
+            if isinstance(item, tuple):
+                return item[1]
+            return item.get("title", "") if isinstance(item, dict) else item.title
+        return [w for w in matches if (name(w) or "").casefold() == title.casefold()] or matches
+
+    @staticmethod
+    def _verified(check):
+        for _ in range(10):
+            if check():
+                return True
+            time.sleep(.05)
+        return False
 
     def find_window(self, title: str) -> Dict[str, Any]:
         """Find visible windows matching title (case-insensitive substring)."""
@@ -133,7 +219,11 @@ class WindowManager:
         windows = res.get("windows", [])
         if not windows:
             return {"success": False, "error": f"Window '{title}' not found", "windows": []}
-        return {"success": True, "window": windows[0], "windows": windows, "count": len(windows)}
+        best = self._prefer_exact(windows, title)
+        if len(best) != 1:
+            return {"success": False, "error": "Multiple windows match. Specify a more precise title.",
+                    "windows": windows, "count": len(windows)}
+        return {"success": True, "window": best[0], "windows": windows, "count": len(windows)}
 
     def focus_window(self, title: Optional[str] = None, window_title: Optional[str] = None) -> Dict[str, Any]:
         """Focus a window by title."""
@@ -143,19 +233,19 @@ class WindowManager:
         try:
             if self.backend == "pygetwindow":
                 import pygetwindow
-                windows = pygetwindow.getWindowsWithTitle(target_title)
+                windows = self._prefer_exact(pygetwindow.getWindowsWithTitle(target_title), target_title)
                 if windows:
                     if len(windows) > 1:
                         return {"success": False, "error": "Multiple windows match. Specify a more precise title."}
                     if windows[0].isMinimized:
                         windows[0].restore()
                     windows[0].activate()
-                    if not windows[0].isActive:
+                    if not self._verified(lambda: windows[0].isActive):
                         return {"success": False, "error": "Windows did not grant focus."}
                     return {"success": True, "title": windows[0].title or target_title}
             elif self.backend == "win32gui":
                 import win32gui
-                matches = self._find_win32_windows(target_title)
+                matches = self._prefer_exact(self._find_win32_windows(target_title), target_title)
                 if matches:
                     hwnd, matched_title = matches[0]
                     if len(matches) > 1:
@@ -163,7 +253,7 @@ class WindowManager:
                     if win32gui.IsIconic(hwnd):
                         win32gui.ShowWindow(hwnd, 9)
                     win32gui.SetForegroundWindow(hwnd)
-                    if win32gui.GetForegroundWindow() != hwnd:
+                    if not self._verified(lambda: win32gui.GetForegroundWindow() == hwnd):
                         return {"success": False, "error": "Windows did not grant focus."}
                     return {"success": True, "title": matched_title, "hwnd": hwnd}
         except Exception as e:
@@ -179,7 +269,7 @@ class WindowManager:
                 import pygetwindow
                 target = None
                 if title:
-                    matches = pygetwindow.getWindowsWithTitle(title)
+                    matches = self._prefer_exact(pygetwindow.getWindowsWithTitle(title), title)
                     if not matches:
                         return {"success": False, "error": f"Window '{title}' not found"}
                     if len(matches) > 1:
@@ -208,13 +298,15 @@ class WindowManager:
                         return {"success": False, "error": "Could not verify maximize."}
                     return {"success": True, "title": target.title}
                 target.resizeTo(width, height) if hasattr(target, "resizeTo") else target.resize(width, height)
+                if not self._verified(lambda: (target.width, target.height) == (width, height)):
+                    return {"success": False, "error": "Window did not reach the requested size."}
                 return {"success": True, "title": target.title, "width": width, "height": height}
 
             if self.backend == "win32gui":
                 import win32gui
                 import win32con
                 if title:
-                    matches = self._find_win32_windows(title)
+                    matches = self._prefer_exact(self._find_win32_windows(title), title)
                     if not matches:
                         return {"success": False, "error": f"Window '{title}' not found"}
                     if len(matches) > 1:
@@ -225,14 +317,22 @@ class WindowManager:
                     if not hwnd:
                         return {"success": False, "error": "No active window"}
                     matched_title = win32gui.GetWindowText(hwnd)
+                    if self._window_owner(hwnd) is None or matched_title.casefold() == "arani":
+                        return {"success": False, "error": "Select a window outside Arani."}
                 if action_name == "minimize":
                     win32gui.ShowWindow(hwnd, win32con.SW_MINIMIZE)
+                    if not self._verified(lambda: win32gui.IsIconic(hwnd)):
+                        return {"success": False, "error": "Could not verify minimize."}
                     return {"success": True, "title": matched_title, "hwnd": hwnd}
                 if action_name == "maximize":
                     win32gui.ShowWindow(hwnd, win32con.SW_MAXIMIZE)
+                    if not self._verified(lambda: win32gui.GetWindowPlacement(hwnd)[1] == win32con.SW_MAXIMIZE):
+                        return {"success": False, "error": "Could not verify maximize."}
                     return {"success": True, "title": matched_title, "hwnd": hwnd}
                 x, y, _, _ = win32gui.GetWindowRect(hwnd)
                 win32gui.MoveWindow(hwnd, x, y, width, height, True)
+                if not self._verified(lambda: win32gui.GetWindowRect(hwnd) == (x, y, x+width, y+height)):
+                    return {"success": False, "error": "Window did not reach the requested size."}
                 return {"success": True, "title": matched_title, "hwnd": hwnd, "width": width, "height": height}
         except Exception as e:
             logger.error(f"{action_name.capitalize()} window failed: {e}")
@@ -364,11 +464,16 @@ _WINDOWS_APP_ALIASES: Dict[str, str] = {
     "edge": "msedge.exe",
     "microsoft edge": "msedge.exe",
     "firefox": "firefox.exe",
+    "opera": "opera.exe",
+    "vivaldi": "vivaldi.exe",
 }
 
 
 class ApplicationLauncher:
     """Launch and manage applications."""
+
+    _catalog_cache: Optional[Tuple[float, Dict[str, Any]]] = None
+    _CATALOG_TTL_SECONDS = 300.0
     
     def __init__(self):
         """Initialize application launcher."""
@@ -420,6 +525,77 @@ class ApplicationLauncher:
                     return cand
         return target
     
+    @classmethod
+    def _resolve_catalog_app(cls, name: str) -> Tuple[Optional[str], List[str]]:
+        """Look up an installed Windows app via Start Menu shortcuts (5-minute cache)."""
+        if os.name != "nt":
+            return None, []
+        now = time.monotonic()
+        cached = cls._catalog_cache
+        if cached and now - cached[0] < cls._CATALOG_TTL_SECONDS:
+            apps = cached[1]
+        else:
+            try:
+                from tools.windows_catalog import catalog
+                apps = catalog()
+            except Exception:
+                return None, []
+            cls._catalog_cache = (now, apps)
+        from tools.windows_catalog import matches
+        choices = matches(name, apps)
+        if not choices:
+            return None, []
+        exact = [row for row in choices if row[0] == 100]
+        if len(exact) == 1:
+            return exact[0][2], []
+        if len(choices) == 1 and choices[0][0] >= 80:
+            return choices[0][2], []
+        if len(choices) >= 2 and choices[0][0] >= 85 and choices[0][0] - choices[1][0] >= 10:
+            return choices[0][2], []
+        return None, [row[1] for row in choices[:6]]
+
+    def open_or_focus(self, name: str, *, installed_path=None):
+        """Reuse a running app only when its owning executable matches the requested alias or installed shortcut."""
+        clean = str(name or "").strip()
+        low = clean.casefold()
+        if not installed_path and os.name == "nt" and "." not in low and low not in _WINDOWS_APP_ALIASES and not shutil.which(clean):
+            found_path, ambiguous = self._resolve_catalog_app(clean)
+            if found_path:
+                installed_path = found_path
+            elif ambiguous:
+                return {"success": False, "matches": ambiguous,
+                        "error": "Multiple installed apps matched: " + ", ".join(ambiguous)}
+        exe = Path(installed_path).name.casefold() if installed_path else _WINDOWS_APP_ALIASES.get(low, "")
+        if os.name == "nt" and exe.endswith(".exe"):
+            try:
+                import win32gui
+            except ImportError:
+                return self.launch_application(name)
+            manager = WindowManager()
+            hits = [(hwnd, label) for hwnd, label in manager._find_win32_windows(exe if installed_path else name)
+                    if manager._window_owner(hwnd) == exe]
+            if len(hits) > 1:
+                return {"success": False, "matches": [label for _, label in hits[:10]],
+                        "error": "Multiple windows are open. Specify the window title."}
+            if hits:
+                hwnd, label = hits[0]
+                try:
+                    if win32gui.IsIconic(hwnd):
+                        win32gui.ShowWindow(hwnd, 9)
+                    win32gui.SetForegroundWindow(hwnd)
+                    if manager._verified(lambda: win32gui.GetForegroundWindow() == hwnd):
+                        return {"success": True, "reused": True, "title": label, "path": exe}
+                except win32gui.error:
+                    pass
+                return {"success": False, "error": "Could not verify focus. No second copy launched."}
+        result = self.launch_application(installed_path or name)
+        if installed_path and result.get("success"):
+            result["window_verified"] = manager._verified(
+                lambda: any(manager._window_owner(h) == exe for h, _ in manager._find_win32_windows(exe)))
+            if not result["window_verified"]:
+                result.update(success=False, error="Process started but its window is unverified.")
+        return result
+
     def launch_application(
         self,
         executable_path: str,

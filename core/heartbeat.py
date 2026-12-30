@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from email.utils import parseaddr
 import json
 from pathlib import Path
 from typing import Any, Callable
@@ -92,15 +93,32 @@ class ProactiveHeartbeat:
                                 allow_network=True, query="UNSEEN", limit=20,
                             )
                             for msg in (mail_res.get("messages") or []) if isinstance(mail_res, dict) else []:
-                                sender = str(msg.get("from") or "").lower()
-                                for addr, contact in pitched_emails.items():
-                                    if addr in sender:
-                                        outreach_replies.append(
-                                            f"{contact.get('name') or addr}: {str(msg.get('subject') or '(no subject)')[:80]}"
-                                        )
-                                        break
+                                _, sender = parseaddr(str(msg.get("from") or ""))
+                                addr = sender.casefold()
+                                contact = pitched_emails.get(addr)
+                                if contact:
+                                    outreach_replies.append(
+                                        f"{contact.get('name') or addr}: {str(msg.get('subject') or '(no subject)')[:80]}"
+                                    )
             except Exception:
                 pass
+
+        scheduler_db = self.arani_root / "data" / "arani_scheduler.db"
+        if scheduler_db.is_file():
+            import sqlite3
+            from contextlib import closing
+            try:
+                with closing(sqlite3.connect(scheduler_db.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+                    rows = db.execute("SELECT data FROM scheduler_executions ORDER BY rowid DESC LIMIT 50")
+                    for row, in rows:
+                        run = json.loads(row)
+                        if not str(run.get("started_at", "")).startswith(today):
+                            continue
+                        if run.get("delivery_error") or run.get("status") == "failed":
+                            issue = "delivery failed" if run.get("delivery_error") else "execution failed"
+                            failed_runs.append(f"Scheduled task {str(run.get('job_id'))[:8]} ({issue})")
+            except (sqlite3.Error, ValueError):
+                failed_runs.append("Schedule history unavailable")
 
         admin_attention: list[str] = []
         admin_db = self.arani_root / "data" / "arani_admin.db"
@@ -174,6 +192,17 @@ class ProactiveHeartbeat:
     def tick(self, *, force: bool = False) -> str | None:
         """Check signals and call notify_fn only if actionable (or force=True)."""
         self.consolidate_memory_if_due()
+        quiet = ((self.config or {}).get("briefing") or {}).get("quiet_hours")
+        if quiet and not force:
+            try:
+                start, stop = (datetime.strptime(value.strip(), "%H:%M").time() for value in str(quiet).split("-"))
+            except ValueError:
+                import logging
+                logging.getLogger(__name__).warning("Invalid briefing.quiet_hours, expected HH:MM-HH:MM")
+                return None
+            current = datetime.now().time()
+            if (start <= current < stop if start <= stop else current >= start or current < stop):
+                return None
         sig = self.collect_signals()
         has_actionable = bool(
             sig["failed_runs"] or sig["pending_todos"] or sig["unread_emails"]

@@ -199,25 +199,45 @@ def parse_natural_schedule(expression: str, now: datetime | None = None) -> dict
         "wednesday": 3, "wed": 3, "thursday": 4, "thu": 4, "friday": 5, "fri": 5,
         "saturday": 6, "sat": 6,
     }
-    weekly_match = re.fullmatch(
-        r"every\s+(sunday|sun|monday|mon|tuesday|tue|wednesday|wed|thursday|thu|friday|fri|saturday|sat)"
-        r"(?:\s+at\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?)?",
-        lower,
-    )
-    if weekly_match:
-        day_num = _WEEKDAYS[weekly_match.group(1)]
-        hour = int(weekly_match.group(2) or 9)
-        minute = int(weekly_match.group(3) or 0)
-        ampm = weekly_match.group(4)
-        if ampm and not 1 <= hour <= 12:
-            raise ValueError("Invalid 12-hour time.")
-        if ampm == "pm" and hour < 12:
-            hour += 12
-        elif ampm == "am" and hour == 12:
-            hour = 0
-        if not (0 <= hour <= 23 and 0 <= minute <= 59):
-            raise ValueError("Invalid clock time in weekly schedule.")
-        return _cron_result(f"{minute} {hour} * * {day_num}", ref_local, f"Weekly ({weekly_match.group(1).title()} {hour:02d}:{minute:02d})")
+    calendar = re.fullmatch(
+        r"(?:every (?P<days>[a-z, ]+?)|(?P<group>weekdays|weekends)|"
+        r"(?:monthly on|every month on) (?:the )?(?P<date>\d{1,2})(?:st|nd|rd|th)?)"
+        r"(?: at (\d{1,2})(?::(\d{2}))?\s*(am|pm)?)?", lower)
+    if calendar:
+        days, group, date, hh, mm, period = calendar.groups()
+        hour, minute = int(hh or 9), int(mm or 0)
+        if hour > 23 or minute > 59 or (period and not 1 <= hour <= 12):
+            raise ValueError("Invalid routine time.")
+        if period:
+            hour = hour % 12 + (12 if period == "pm" else 0)
+        day_spec = days or group
+        if date:
+            if not 1 <= int(date) <= 31:
+                raise ValueError("Invalid day of month.")
+            fields = f"{int(date)} * *" if int(date) < 29 else f"28-31 * *"
+            label = f"Monthly on {int(date)}"
+        else:
+            if day_spec in {"weekday", "weekdays"}:
+                mask = "1-5"
+            elif day_spec in {"weekend", "weekends"}:
+                mask = "0,6"
+            else:
+                names = re.split(r",\s*(?:and )?| and ", day_spec)
+                if any(name not in _WEEKDAYS for name in names):
+                    raise ValueError("Unknown day of week.")
+                mask = ",".join(map(str, sorted({_WEEKDAYS[name] for name in names})))
+            fields = f"* * {mask}"
+            label = f"Weekly ({day_spec.title()})"
+        return _cron_result(f"{minute} {hour} {fields}", ref_local, f"{label} {hour:02}:{minute:02}", month_day=int(date) if date and int(date) > 28 else None)
+
+    window = re.fullmatch(r"every (\d+) minutes? between (\d{1,2}):(\d\d) and (\d{1,2}):(\d\d)(?: on (weekdays|weekends))?", lower)
+    if window:
+        step, h1, m1, h2, m2 = map(int, window.groups()[:5])
+        start, end = h1 * 60 + m1, h2 * 60 + m2
+        if not (1 <= step <= 1440 and max(m1, m2) < 60 and start < end <= 1440):
+            raise ValueError("Use an increasing time range within one day.")
+        days = {"weekdays": "1-5", "weekends": "0,6"}.get(window[6], "*")
+        return _cron_result(f"{m1} {h1} * * {days}", ref_local, raw, [start, end, step])
 
     if len(lower.split()) == 5:
         from croniter import croniter
@@ -229,13 +249,53 @@ def parse_natural_schedule(expression: str, now: datetime | None = None) -> dict
     )
 
 
-def _cron_result(expr: str, ref_local: datetime, label: str) -> dict:
+def next_calendar(expr, local, metadata):
+    import calendar
     from croniter import croniter
-    next_dt = croniter(expr, ref_local).get_next(datetime)
+    if window := metadata.get("minute_window"):
+        start, end, step = window
+        if not 0 <= start < end <= 1440 or not 1 <= step <= 1440:
+            raise ValueError("Invalid minute window")
+        days = expr.split()[-1]
+        for offset in range(8):
+            day = local + timedelta(days=offset)
+            if days != "*" and (day.weekday() < 5) != (days == "1-5"):
+                continue
+            for minute in range(start, min(1439, end) + 1, step):
+                candidate = day.replace(hour=minute // 60, minute=minute % 60, second=0, microsecond=0, fold=0)
+                if candidate.timestamp() > local.timestamp():
+                    return candidate
+        raise ValueError("Invalid interval window")
+    iterator = croniter(expr, local)
+    for _ in range(8):
+        candidate = iterator.get_next(datetime)
+        day = metadata.get("calendar_month_day")
+        if not day or candidate.day == min(day, calendar.monthrange(candidate.year, candidate.month)[1]):
+            return candidate
+    raise ValueError("Invalid monthly routine")
+
+
+def _cron_result(expr, ref_local, label, window=None, month_day=None):
+    metadata = {}
+    if window:
+        metadata["minute_window"] = window
+    if month_day:
+        metadata["calendar_month_day"] = month_day
+    next_dt = next_calendar(expr, ref_local, metadata)
     return {
+        "calendar_metadata": metadata,
         "schedule_type": "cron",
         "interval_seconds": None,
         "cron_expression": expr,
+        "timezone": getattr(ref_local.tzinfo, "key", None) or ref_local.strftime("%z"),
         "run_at": next_dt.astimezone(timezone.utc).isoformat(),
         "cron_label": label,
     }
+
+
+def cron_zone(name):
+    """Restore a saved IANA zone or a numeric offset from a fixed-offset clock."""
+    if re.fullmatch(r"[+-]\d{4}", name):
+        return datetime.strptime(name, "%z").tzinfo
+    from zoneinfo import ZoneInfo
+    return timezone.utc if name == "UTC" else ZoneInfo(name)

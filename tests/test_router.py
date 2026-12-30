@@ -159,3 +159,72 @@ def test_router_routes_memory_recall_questions_to_question():
         "Have we worked on calculator.py?",
     ):
         assert router.classify(prompt)["intent"] == "QUESTION"
+
+
+def test_router_keeps_self_context_in_chat_and_preserves_real_tasks():
+    class GarbageLLM:
+        def generate(self, **kwargs):
+            return "not valid json"
+
+    router = AraniRouter(llm=GarbageLLM())
+    for chat_turn in (
+        "I wake up daily on regular days and start my day attending daily standup call on my laptop at 10:00 AM on every working day, after the meet I plan my tasks and check mails.",
+        "also i am a part time freelancer as well. I can build things and delivery good solutions",
+        "I usually code at night and prefer concise replies",
+    ):
+        res = router.classify(chat_turn)
+        assert res["intent"] == "CHAT", f"Expected CHAT for {chat_turn!r}, got {res}"
+        assert res["fallback"] is False
+        assert router._fallback_classify(chat_turn, "invalid")["intent"] == "CHAT"
+        assert router._fallback_classify(chat_turn, "invalid")["fallback"] is True
+
+    # Real requests starting with "I ..." must still route to TASK
+    for task_turn in (
+        "I need a reminder every weekday at 10 AM",
+        "I want you to build a script hello.py",
+        "I am a freelancer, can you create a landing page?",
+    ):
+        res = router.classify(task_turn)
+        assert res["intent"] == "TASK", f"Expected TASK for {task_turn!r}, got {res}"
+
+
+def test_router_routes_connected_service_access_queries_to_tools():
+    class BoomLLM:
+        def generate(self, **kwargs):
+            raise AssertionError("LLM should not be called for connected-service access queries")
+
+    router = AraniRouter(llm=BoomLLM())
+    for q in (
+        "which workspace access do you have from my notion account",
+        "do you have access to my notion workspace",
+        "can you see my gmail inbox",
+    ):
+        res = router.classify(q)
+        assert res["intent"] == "TASK", f"Expected TASK for {q!r}, got {res}"
+        assert res.get("feature") == "connected_services"
+
+    # Public trending/current queries mentioning a service name must still route to web_research
+    pub = router.classify("what are the top 3 trending projects on github today")
+    assert pub["intent"] == "TASK"
+    assert pub.get("feature") == "web_research"
+
+
+def test_router_delegates_ambiguous_service_mentions_and_preserves_llm_feature():
+    calls = []
+
+    class StructuredLLM:
+        def generate(self, **kwargs):
+            calls.append(kwargs["prompt"])
+            if "Slack" in kwargs["prompt"]:
+                return '{"intent":"QUESTION","feature":"none","reason":"Conceptual question."}'
+            return '{"intent":"TASK","feature":"web_research","reason":"Needs live web lookup."}'
+
+    router = AraniRouter(llm=StructuredLLM())
+    q = router.classify("Which Slack features help async teams?")
+    assert q["intent"] == "QUESTION"
+    assert "feature" not in q
+
+    t = router.classify("Are Rust jobs growing on GitHub?")
+    assert t["intent"] == "TASK"
+    assert t["feature"] == "web_research"
+    assert len(calls) == 2

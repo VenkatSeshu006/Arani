@@ -347,6 +347,8 @@ async def _api_bearer_auth_middleware(request: Request, call_next):
         supplied = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
         if not supplied or not hmac.compare_digest(supplied, api_token):
             return JSONResponse({"detail": "Unauthorized: invalid or missing Bearer token."}, status_code=401)
+    import time as _time
+    t_req = _time.perf_counter()
     try:
         response = await call_next(request)
     except Exception as exc:
@@ -360,6 +362,22 @@ async def _api_bearer_auth_middleware(request: Request, call_next):
         try:
             from Telemetry import record_event as _tel_record
             _tel_record("api", f"{request.method} {path}", status="failed", error=f"HTTP {response.status_code}", root=getattr(gateway, "arani_root", None))
+        except Exception:
+            pass
+    elif path.startswith("/api/") and (
+        request.method != "GET"
+        or path.startswith(("/api/v1/desktop/", "/api/v1/second-brain/"))
+    ):
+        try:
+            from Telemetry import record_event as _tel_record
+            _tel_record(
+                "ui_api",
+                f"{request.method} {path}",
+                status="ok" if response.status_code < 400 else "failed",
+                duration_ms=(_time.perf_counter() - t_req) * 1000.0,
+                detail={"status_code": response.status_code},
+                root=getattr(gateway, "arani_root", None),
+            )
         except Exception:
             pass
     return response
@@ -529,6 +547,48 @@ async def run_deep_agent(agent_name: str, body: dict[str, Any], raw_request: Req
     return await asyncio.to_thread(cls().run, task, ctx)
 
 
+@app.post("/api/v1/native/{session}/notifications")
+async def native_notifications(session: str, request: Request):
+    """Run only reminders addressed to this native session. Never dispatch other jobs here."""
+    import re
+    from core.scheduler.engine import SchedulerEngine
+    from core.scheduler.store import SchedulerStore
+    _check_local_origin(request)
+    if not re.fullmatch(r"native-[0-9]{1,20}-[0-9]{1,20}", session):
+        raise HTTPException(400, "Invalid desktop session")
+    def collect():
+        db = ARANI_ROOT / "data" / "arani_scheduler.db"
+        if not db.exists():
+            return []
+        store = SchedulerStore(db)
+        SchedulerEngine(store, None).run_pending(reminder_target=session)
+        return store.native_notices(session)
+    return {"notifications": await asyncio.to_thread(collect)}
+
+
+@app.post("/api/v1/tasks/{task_id}/steer")
+async def steer_task(task_id: str, request: Request):
+    from queue import Full
+    _check_local_origin(request)
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(400, "Invalid JSON")
+    text = body.get("instruction") if isinstance(body, dict) else None
+    if not isinstance(text, str) or not 1 <= len(text.strip()) <= 2000:
+        raise HTTPException(400, "Provide 1 to 2000 characters")
+    task = await task_store.get(task_id)
+    signal = task_store.get_cancel_event(task_id)
+    if not task or not signal or signal.is_set() or task.status not in {"queued", "planning", "running"}:
+        raise HTTPException(409, "Task is not accepting instructions")
+    try:
+        signal.instructions.put_nowait(text.strip())
+    except Full:
+        raise HTTPException(409, "Instruction queue full")
+    await task_store.add_message(task_id, "user", text.strip())
+    return {"queued": True}
+
+
 @app.post("/api/v1/tasks/{task_id}/cancel")
 async def cancel_task(task_id: str, raw_request: Request):
     """Cooperatively cancel a queued or running task."""
@@ -644,6 +704,7 @@ async def models():
             "name": model_id,
             "type": "embedding" if "embedding" in model_id.lower() else "text",
             "local": True,
+            "context_tokens": getattr(llm, "context_capacity", None) if getattr(llm, "model_id", None) == model_id else None,
             "role": (
                 "chat" if model_id == router_info.get("chat_model")
                 else "task" if model_id == router_info.get("task_model")

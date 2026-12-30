@@ -6,6 +6,7 @@ import contextvars
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import sys
 import threading
@@ -82,6 +83,8 @@ class TraceRecorder:
             span = self._stack.pop()
         elapsed = round(max(0.0, time.monotonic() - span.started_at), 4)
         record = {
+            "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "type": "trace",
             "task_id": span.task_id,
             "agent": span.agent,
             "parent": span.parent,
@@ -96,6 +99,8 @@ class TraceRecorder:
         return record
 
     def _write_record(self, record: dict[str, Any]) -> None:
+        if self is _DEFAULT_RECORDER and os.environ.get("PYTEST_CURRENT_TEST"):
+            return
         day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         out_path = self.trace_dir / f"{day}.jsonl"
         line = json.dumps(record, ensure_ascii=False)

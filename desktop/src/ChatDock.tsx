@@ -14,6 +14,68 @@ import {
 
 export type ChatDockMode = 'bubble' | 'popup' | 'dock'
 
+export function ChatComposer({
+  isConnected,
+  prompt,
+  setPrompt,
+  sending,
+  canSubmit,
+  requestError,
+  onClearError,
+  onSubmit,
+}: {
+  isConnected: boolean
+  prompt: string
+  setPrompt: (value: string) => void
+  sending: boolean
+  canSubmit: boolean
+  requestError: string | null
+  onClearError: () => void
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void
+}) {
+  return (
+    <div className="chat-dock-composer">
+      {requestError && (
+        <div className="composer-feedback" role="alert">
+          <CircleAlert size={14} />
+          <span>{requestError}</span>
+          <button type="button" onClick={onClearError} aria-label="Dismiss error"><X size={13} /></button>
+        </div>
+      )}
+      <form className={`message-composer${!isConnected ? ' is-unavailable' : ''}`} onSubmit={onSubmit}>
+        <textarea
+          value={prompt}
+          onChange={(e) => setPrompt(e.target.value)}
+          placeholder="Message Arani — describe the outcome you need…"
+          aria-label="Message Arani"
+          rows={2}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              e.currentTarget.form?.requestSubmit()
+            }
+          }}
+        />
+        <div className="composer-toolbar">
+          <div className="composer-hints">
+            <button type="button" className="composer-tool-button" disabled title="Attachments require an active Arani API connection">
+              <Paperclip size={14} /><span>Attach</span>
+            </button>
+            <span className="composer-mode"><Sparkles size={12} /> Auto</span>
+          </div>
+          <button type="submit" className="send-button" disabled={!canSubmit} aria-label={sending ? 'Sending task' : 'Send task'}>
+            {sending ? <RefreshCw size={15} className="spin" /> : <Send size={15} />}
+          </button>
+        </div>
+      </form>
+      <p className="composer-footnote">
+        <ShieldCheck size={12} />
+        {isConnected ? 'Local API connected · protected actions ask approval.' : 'API offline — connect to send.'}
+      </p>
+    </div>
+  )
+}
+
 export function ChatDock({
   mode,
   setMode,
@@ -75,46 +137,28 @@ export function ChatDock({
     if (toggleOnClick && !moved) setMode('popup')
   }
 
+  function closeToCorner() {
+    const corner = { x: 20, y: Math.max(20, window.innerHeight - 76) }
+    setPos(corner)
+    try {
+      window.localStorage.setItem('arani-chat-pos', JSON.stringify(corner))
+    } catch {
+      // ignore storage errors
+    }
+    setMode('bubble')
+  }
+
   const composer = (
-    <div className="chat-dock-composer">
-      {requestError && (
-        <div className="composer-feedback" role="alert">
-          <CircleAlert size={14} />
-          <span>{requestError}</span>
-          <button type="button" onClick={onClearError} aria-label="Dismiss error"><X size={13} /></button>
-        </div>
-      )}
-      <form className={`message-composer${!isConnected ? ' is-unavailable' : ''}`} onSubmit={onSubmit}>
-        <textarea
-          value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-          placeholder="Message Arani — describe the outcome you need…"
-          aria-label="Message Arani"
-          rows={2}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault()
-              e.currentTarget.form?.requestSubmit()
-            }
-          }}
-        />
-        <div className="composer-toolbar">
-          <div className="composer-hints">
-            <button type="button" className="composer-tool-button" disabled title="Attachments require an active Arani API connection">
-              <Paperclip size={14} /><span>Attach</span>
-            </button>
-            <span className="composer-mode"><Sparkles size={12} /> Auto</span>
-          </div>
-          <button type="submit" className="send-button" disabled={!canSubmit} aria-label={sending ? 'Sending task' : 'Send task'}>
-            {sending ? <RefreshCw size={15} className="spin" /> : <Send size={15} />}
-          </button>
-        </div>
-      </form>
-      <p className="composer-footnote">
-        <ShieldCheck size={12} />
-        {isConnected ? 'Local API connected · protected actions ask approval.' : 'API offline — connect to send.'}
-      </p>
-    </div>
+    <ChatComposer
+      isConnected={isConnected}
+      prompt={prompt}
+      setPrompt={setPrompt}
+      sending={sending}
+      canSubmit={canSubmit}
+      requestError={requestError}
+      onClearError={onClearError}
+      onSubmit={onSubmit}
+    />
   )
 
   if (mode === 'bubble') {
@@ -174,8 +218,8 @@ export function ChatDock({
           <button
             type="button"
             className="icon-button"
-            onClick={() => setMode('bubble')}
-            title="Close chat window"
+            onClick={closeToCorner}
+            title="Close to bottom-left corner"
             aria-label="Close chat window"
           >
             <X size={15} />

@@ -57,6 +57,48 @@ except Exception:
     MemoryManager = None
 
 
+_CORE_PROMPT_TOOLS = frozenset({
+    "list_files",
+    "read_file",
+    "safe_write_file",
+    "search_files",
+    "find_files",
+    "run_pytest",
+    "run_python",
+    "web_search",
+    "fetch_webpage",
+    "admin_track",
+    "manage_scheduled_task",
+    "manage_memory",
+})
+
+
+def _select_prompt_tools(tools: list[dict], task: str, *, max_tools: int = 32) -> list[dict]:
+    """Bound tool schemas shown in the prompt by keeping core tools + task-relevant matches."""
+    if len(tools) <= max_tools:
+        return tools
+    from core.tool_relevance import preferred_tools
+    preferred = preferred_tools(task or "")
+    tokens = set(re.findall(r"[^\W_]{3,}", str(task or "").casefold()))
+    priority: list[dict] = []
+    core: list[dict] = []
+    scored: list[tuple[int, int, dict]] = []
+    for idx, t in enumerate(tools):
+        name = str(t.get("name") or "")
+        if name in preferred:
+            priority.append(t)
+            continue
+        if name in _CORE_PROMPT_TOOLS:
+            core.append(t)
+            continue
+        hay_name = set(re.findall(r"[a-z0-9]{3,}", name.lower()))
+        hay_desc = set(re.findall(r"[a-z0-9]{3,}", str(t.get("description") or "").lower()))
+        score = 3 * len(tokens & hay_name) + len(tokens & hay_desc)
+        scored.append((score, -idx, t))
+    scored.sort(reverse=True)
+    return (priority + core + [item[2] for item in scored])[:max_tools]
+
+
 class AraniAgent:
     @staticmethod
     def _is_exact_response_request(task: str) -> bool:
@@ -767,13 +809,16 @@ class AraniAgent:
             if task_context else ""
         )
 
+        capacity = getattr(self.llm, "context_capacity", None)
+        limit = min(32, max(6, capacity // 512)) if type(capacity) is int else 32
+        prompt_tools = _select_prompt_tools(tools, task, max_tools=limit)
         compact_tools = [
             {
                 "name": t["name"],
-                "description": t["description"] if t["name"].startswith("manage_") else t["description"][:160],
+                "description": str(t.get("description") or "")[:160],
                 "args": t.get("args", ""),
             }
-            for t in tools
+            for t in prompt_tools
         ]
         tools_json_str = json.dumps(compact_tools, separators=(",", ":"))
         llm_timing = bool(os.environ.get("ARANI_LLM_TIMING"))
@@ -853,10 +898,6 @@ FINISH FORMAT:
 }}
 
 
-Available tool names:
-{", ".join(sorted(allowed_tools))}
-
-
 Do not execute arbitrary terminal commands or install packages. Use only registered tools.
 Use web and MCP tools only when they are present in the available tool list and follow
 their approval rules. If the tools needed for the task are unavailable, explain that
@@ -920,6 +961,7 @@ limit and do not pretend the task was completed.
             if budget is not None and self.max_task_seconds > 0
             else (budget.remaining_seconds() if budget is not None else self.max_task_seconds)
         )
+        follow_ups = []
         for step in range(1, effective_max_steps + 1):
             if step > 1 and len(step_turns) < step - 1 and len(messages) >= 3:
                 no_success_streak += 1
@@ -963,6 +1005,12 @@ limit and do not pretend the task was completed.
                     "incomplete",
                 )
             messages = self._build_compacted_messages(initial_message, step_turns)
+            signal = getattr(self, "cancel_event", None)
+            if hasattr(signal, "drain"):
+                follow_ups.extend(signal.drain())
+                if follow_ups:
+                    messages.append({"role": "user", "content": "Follow-up within current scope:\n" +
+                                     "\n".join(follow_ups[-8:])})
             self._emit_event({"type": "step_started", "step": step, "max_steps": effective_max_steps})
             print(f"\n[Arani] Step {step}/{effective_max_steps}")
             if llm_timing:
@@ -1451,6 +1499,10 @@ limit and do not pretend the task was completed.
                     )
                 if action in {"run_pytest", "run_arani_pytest"} and not self._pytest_passed(result):
                     raise _TestRunFailure(str(result))
+                from core.verification import result_problem
+                if problem := result_problem(result):
+                    detail = result.get("error") or result.get("quality_warnings") if isinstance(result, dict) else None
+                    raise RuntimeError(f"{action}: {problem}. {str(detail or '')[:300]}")
                 _tool_ms = round((time.perf_counter() - tool_started_at) * 1000.0, 1)
                 _artifact = (
                     result.get("file") or result.get("path") or result.get("relative_path")
@@ -1489,7 +1541,7 @@ limit and do not pretend the task was completed.
                     f"{str(shown)[:600]}"
                 )
                 action_guard.record(action=action, arguments=arguments, status="success", result=result)
-                loop_detector.record_result(action, arguments, str(shown)[:600])
+                loop_detector.record_result(action, arguments, shown)
                 _cycle = loop_detector.check_cycle(warn_before_block=True)
                 if _cycle.get("warned"):
                     observation += f"\nWARNING: Repeated alternating tool cycle ({_cycle['cycle']}). Change approach."

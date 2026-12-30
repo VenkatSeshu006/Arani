@@ -13,6 +13,8 @@ class ActionGuard:
     """Track actions and guard against duplicate successful mutations."""
 
     MUTATING_TOOLS = {
+        "edit_video",
+        "caption_video",
         "write_file",
         "safe_write_file",
         "patch_file",

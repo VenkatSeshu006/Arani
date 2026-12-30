@@ -30,6 +30,19 @@ class FileRecipes:
     ):
         self.fs = filesystem
         self.approval_callback = approval_callback
+        from core.checkpoints import CheckpointManager
+        self.checkpoints = CheckpointManager(self.fs._resolve(".arani_checkpoints"))
+
+    def _move(self, source, target):
+        import hashlib
+        if source.is_file():
+            dest = target / source.name if target.is_dir() else target
+            if source.is_symlink() or dest.is_symlink():
+                raise ValueError("Cannot move symbolic links.")
+            with source.open("rb") as f:
+                digest = hashlib.file_digest(f, "sha256").hexdigest()
+            self.checkpoints.snapshot(dest, "move", expected_after=digest, moved_from=source)
+        shutil.move(str(source), str(target))
 
     def _require_approval(self, action: str, details: dict[str, Any]) -> None:
         if self.approval_callback is None or not self.approval_callback(action, details):
@@ -128,6 +141,10 @@ class FileRecipes:
                     return
                 self._require_approval("overwrite", {"source": label, "destination": destination})
             dst_file.parent.mkdir(parents=True, exist_ok=True)
+            import hashlib
+            if src_file.is_symlink() or dst_file.is_symlink():
+                raise ValueError("Cannot copy symbolic links.")
+            self.checkpoints.snapshot(dst_file, "copy", expected_after=hashlib.sha256(src_bytes).hexdigest())
             shutil.copy2(src_file, dst_file)
             if dst_file.read_bytes() != src_bytes:
                 raise IOError(f"Byte verification failed copying {label}")
@@ -167,7 +184,7 @@ class FileRecipes:
         if dst.exists():
             self._require_approval("overwrite", {"source": source, "destination": destination})
         dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(src), str(dst))
+        self._move(src, dst)
         return {"moved": source, "destination": destination}
 
     _DEFAULT_MAPPING: dict[str, list[str]] = {
@@ -213,7 +230,7 @@ class FileRecipes:
             if dest.exists():
                 skipped += 1
                 continue
-            shutil.move(str(item), str(dest))
+            self._move(item, dest)
             details.append({"file": item.name, "folder": sub})
         if len(details) == 0 and files_in_dir:
             raise ValueError("no files moved")

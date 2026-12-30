@@ -54,7 +54,15 @@ $existingBackend = Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 8765 
 if (-not $existingBackend) {
     $backend = Start-Process `
         -FilePath $uv.Source `
-        -ArgumentList @('run', '--locked', '--project', $root, 'python', '-m', 'uvicorn', 'api.app:app', '--host', '127.0.0.1', '--port', '8765') `
+        -ArgumentList @(
+            'run', '--locked', '--project', $root, 'python', '-m', 'uvicorn', 'api.app:app',
+            '--host', '127.0.0.1', '--port', '8765',
+            '--reload',
+            '--reload-dir', 'api', '--reload-dir', 'core', '--reload-dir', 'agents',
+            '--reload-dir', 'tools', '--reload-dir', 'memory', '--reload-dir', 'security',
+            '--reload-dir', 'integrations', '--reload-dir', 'skills',
+            '--reload-include', 'config.yaml'
+        ) `
         -WorkingDirectory $root `
         -WindowStyle Hidden `
         -PassThru

@@ -1,6 +1,6 @@
 """User-facing controls for Arani's persistent scheduled tasks."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from core.task_delegator import ACTION_CAPABILITY_MAP
 from core.scheduler.models import ScheduledJob
@@ -22,6 +22,7 @@ class SchedulerTools:
         interval_seconds: int | None = None,
         max_attempts: int = 3,
         approval_expires_at: str | None = None,
+        expression: str | None = None,
     ):
         operation = (operation or "").strip().lower()
         if operation == "create":
@@ -31,6 +32,18 @@ class SchedulerTools:
                     "action must be one of: "
                     + ", ".join(sorted(ACTION_CAPABILITY_MAP))
                 )
+            timing = {}
+            if expression is not None:
+                if schedule_type != "once" or run_at is not None or interval_seconds is not None:
+                    raise ValueError("Use either expression or explicit schedule fields.")
+                from core.scheduler.nl_cron import parse_natural_schedule
+                now = self.engine.clock().astimezone()
+                timing = parse_natural_schedule(expression, now)
+                schedule_type = timing["schedule_type"]
+                interval_seconds = timing.get("interval_seconds")
+                run_at = timing.get("run_at")
+                if interval_seconds and not run_at:
+                    run_at = (now + timedelta(seconds=interval_seconds)).astimezone(timezone.utc).isoformat()
             if schedule_type == "interval" and not run_at:
                 raise ValueError(
                     "run_at is required for the first execution of an interval task"
@@ -39,10 +52,13 @@ class SchedulerTools:
                 name=name,
                 task=task,
                 schedule_type=schedule_type,
+                cron_expression=timing.get("cron_expression"),
+                timezone=timing.get("timezone", "UTC"),
                 run_at=run_at,
+                next_run=run_at,
                 interval_seconds=interval_seconds,
                 max_attempts=max_attempts,
-                metadata={"action": action},
+                metadata={"action": action, **timing.get("calendar_metadata", {})},
             )
             first_run = datetime.fromisoformat(
                 job.run_at.replace("Z", "+00:00")
@@ -52,7 +68,7 @@ class SchedulerTools:
                 if deadline.tzinfo is None or deadline <= first_run:
                     raise ValueError("approval_expires_at needs a timezone and must follow the first run")
                 job.metadata["approval_expires_at"] = deadline.isoformat()
-            if first_run <= datetime.now(timezone.utc):
+            if first_run <= self.engine.clock():
                 raise ValueError("run_at must be in the future")
             self.engine.add_job(job)
             return {

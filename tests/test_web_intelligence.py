@@ -230,3 +230,63 @@ def test_fetch_enforces_redirect_limit():
     assert not result["success"]
     assert "Maximum redirect count exceeded" in result["error"]
     assert request.call_count == tool.MAX_REDIRECTS + 1
+
+
+def test_search_news_falls_back_to_rss_on_empty_or_error():
+    tool = WebIntelligence()
+    rss_payload = {
+        "success": True,
+        "results": [{"date": "2026-12-28", "title": "Headline", "url": "https://news.google.com/rss/articles/1"}],
+        "content_is_untrusted": True,
+    }
+    with patch("ddgs.DDGS") as ddgs_cls, patch.object(tool, "news_feed", return_value=rss_payload) as rss:
+        ddgs_cls.return_value.__enter__.return_value.news.side_effect = RuntimeError("throttled")
+        res = tool.search_news("bitcoin", max_results=3)
+    assert res["success"] is True
+    assert res["source"] == "google_news_rss"
+    assert res["results"][0]["title"] == "Headline"
+    rss.assert_called_once()
+
+
+def test_search_with_variants_falls_back_to_news_on_recency_queries():
+    tool = WebIntelligence()
+    with patch.object(tool, "web_search", return_value={"success": False, "error": "No results found."}), \
+         patch.object(tool, "search_news", return_value={
+             "success": True,
+             "results": [{"date": "2026-12-28", "title": "Trending", "url": "https://example.com/1", "snippet": "Hot repo"}],
+         }) as sn:
+        res = tool.search_with_variants("github trending today", max_results=3)
+    assert res["success"] is True
+    assert len(res["results"]) == 1
+    assert res["results"][0]["url"] == "https://example.com/1"
+    sn.assert_called_once()
+
+
+def test_best_passage_centers_on_query_terms():
+    from core.frontdoor import _best_passage
+
+    boilerplate = "Cookies settings privacy banner accept all navigation menu. " * 40
+    core = "GitHub trending repository alpha-engine gained 4200 stars today for fast inference."
+    excerpt = _best_passage(boilerplate + core, "trending repository alpha-engine", limit=240)
+    assert "alpha-engine" in excerpt
+    assert "4200 stars" in excerpt
+
+
+def test_launcher_catalog_resolution_handles_unique_and_ambiguous():
+    from tools.advanced_desktop_tools import ApplicationLauncher
+
+    fake_apps = {
+        "Visual Studio Code": {r"C:\Apps\Code.exe"},
+        "Obsidian": {r"C:\Apps\Obsidian.exe"},
+        "Studio One": {r"C:\Apps\StudioOne.exe"},
+        "Studio Two": {r"C:\Apps\StudioTwo.exe"},
+    }
+    ApplicationLauncher._catalog_cache = (9e12, fake_apps)
+    try:
+        path, amb = ApplicationLauncher._resolve_catalog_app("obsidian")
+        assert path == r"C:\Apps\Obsidian.exe" and amb == []
+
+        path2, amb2 = ApplicationLauncher._resolve_catalog_app("studio")
+        assert path2 is None and len(amb2) >= 2
+    finally:
+        ApplicationLauncher._catalog_cache = None

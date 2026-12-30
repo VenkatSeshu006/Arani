@@ -44,9 +44,10 @@ class SchedulerEngine:
             job.next_run = job.run_at or job.created_at
         return self.store.save_job(job)
 
-    def run_pending(self, limit=10):
+    def run_pending(self, limit=10, *, reminder_target=None):
         now = self.clock()
-        claimed = self.store.claim_due_jobs(now, limit=limit)
+        kwargs = {"reminder_target": reminder_target} if reminder_target is not None else {}
+        claimed = self.store.claim_due_jobs(now, limit=limit, **kwargs)
         outcomes = []
 
         for job in claimed:
@@ -114,6 +115,10 @@ class SchedulerEngine:
                         delivery_error = "Delivery withheld because completion could not be persisted."
                     elif finished.status in {"cancelled", "paused"}:
                         delivery_error = "Delivery withheld because the job was cancelled or paused."
+                if (deliver and delivery_error is None and payload == "reminder"
+                        and meta["delivery_channel"] == "api" and str(meta["delivery_target"]).startswith("native-")):
+                    self.store.native_notices(meta["delivery_target"], str(result))
+                    deliver = False
                 if deliver and delivery_error is None:
                     try:
                         from integrations.channels.daemon import deliver_cron_result

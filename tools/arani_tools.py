@@ -608,6 +608,7 @@ def build_registry(workspace_root: str | None = None, config: dict | None = None
         interval_seconds: int | None = None,
         max_attempts: int = 3,
         approval_expires_at: str | None = None,
+        expression: str | None = None,
     ):
         from pathlib import Path
         from core.scheduler.engine import SchedulerEngine
@@ -626,12 +627,15 @@ def build_registry(workspace_root: str | None = None, config: dict | None = None
             interval_seconds=interval_seconds,
             max_attempts=max_attempts,
             approval_expires_at=approval_expires_at,
+            expression=expression,
         )
 
     registry.register(
         name="manage_scheduled_task",
         description=(
             "Create, list, pause, resume, cancel, or retry a failed persistent Arani task. "
+            "For creation, expression such as 'every Monday and Friday at 9am' or 'monthly on 3 at 14:00' "
+            "can replace schedule_type, run_at and interval_seconds. "
             "Optional approval_expires_at (ISO timestamp with timezone). Create arguments: name, task, action (research, analyze_data, inspect, implementation, test, or verify), schedule_type (once or interval), "
             "run_at (timezone-aware ISO 8601 first execution time), interval_seconds "
             "(positive integer for recurring jobs), max_attempts (optional). "
@@ -1534,9 +1538,9 @@ def build_registry(workspace_root: str | None = None, config: dict | None = None
         clean = str(app_name or "").strip()
         if not clean:
             return {"ok": False, "error": "app_name is required."}
-        res = ApplicationLauncher().launch_application(clean)
+        res = ApplicationLauncher().open_or_focus(clean)
         ok = bool(res.get("success"))
-        return {"ok": ok, "app": clean, "path": res.get("path", clean), **({} if ok else {"error": res.get("error", "Launch failed")})}
+        return {"ok": ok, "app": clean, "reused": bool(res.get("reused")), "path": res.get("path", clean), **({} if ok else {"error": res.get("error", "Launch failed")})}
 
     registry.register(
         name="open_app",

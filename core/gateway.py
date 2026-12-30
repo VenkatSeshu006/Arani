@@ -449,6 +449,8 @@ class AraniGatewayHub:
                     channel=tel_channel,
                     intent=resp.get("intent"),
                     lane=routing.get("lane") if isinstance(routing, dict) else None,
+                    reason=routing.get("reason") if isinstance(routing, dict) else None,
+                    fallback=bool(routing.get("fallback", False)) if isinstance(routing, dict) else False,
                     status=resp.get("status"),
                     model=resp.get("model"),
                     latency_ms=round((time.perf_counter() - t0) * 1000.0, 1),
@@ -459,7 +461,12 @@ class AraniGatewayHub:
                     str(resp.get("intent") or "request"),
                     status=str(resp.get("status") or "ok"),
                     duration_ms=(time.perf_counter() - t0) * 1000.0,
-                    detail={"channel": tel_channel, "model": resp.get("model")},
+                    detail={
+                        "channel": tel_channel,
+                        "model": resp.get("model"),
+                        "reason": routing.get("reason") if isinstance(routing, dict) else None,
+                        "fallback": bool(routing.get("fallback", False)) if isinstance(routing, dict) else False,
+                    },
                     root=self.arani_root,
                 )
             except Exception:
@@ -565,16 +572,18 @@ class AraniGatewayHub:
                 return {"response": {
                     "intent": "QUESTION", "status": "completed", "model": model, "answer": answer,
                 }}
+        explicit_task = mode in {"agent", "task", "orchestrator"}
         if mode in {"chat", "question"}:
             routing = {"intent": mode.upper(), "reason": "Explicit chat mode."}
         elif mode == "clarify":
             routing = {"intent": "CLARIFY", "reason": "I need a bit more context before acting."}
-        elif mode in {"agent", "task", "orchestrator"}:
+        elif explicit_task:
             routing = {"intent": "TASK", "reason": "Explicit execution mode."}
         else:
             from core.planner import delivery_plan, ordered_checks
             if not state.get("restricted_mode") and (delivery_plan(text) or ordered_checks(text)):
-                routing = {"intent": "TASK", "reason": "Multi-step delivery."}
+                routing = {"intent": "TASK", "feature": "coding", "reason": "Multi-step delivery."}
+                explicit_task = True
             else:
                 routing = self.intent_router.classify(text)
 
@@ -584,7 +593,12 @@ class AraniGatewayHub:
             "QUESTION": RequestType.QUESTION,
             "TASK": RequestType.TASK,
         }.get(intent, RequestType.UNCLEAR)
-        selected_model = self.model_router.select_model(request_type, task=text)
+        selected_model = self.model_router.select_model(
+            request_type,
+            task=text,
+            feature=routing.get("feature"),
+            require_heavy_feature=not explicit_task,
+        )
         constraints, persist = self._extract_repeat_constraints(text)
         thread_id = state.get("conversation_id") or state.get("thread_id")
         for constraint in constraints:

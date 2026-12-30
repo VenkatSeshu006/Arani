@@ -153,5 +153,20 @@ def test_model_router_sequence_chat_task_chat(config):
     assert model4 in ["small-model:1", "large-model:1"]
 
 
+def test_model_router_gates_heavy_task_switch_when_required(config):
+    """Generic TASK without a heavy feature stays on the warm chat model."""
+    router = ModelRouter(config)
+    assert router.select_model(RequestType.TASK, require_heavy_feature=True) == "small-model:1"
+    assert router.pending_model_switch is None
+
+    assert router.select_model(RequestType.TASK, feature="coding", require_heavy_feature=True) == "small-model:1"
+    assert router.pending_model_switch == "large-model:1"
+
+    config["model"]["model_switching"]["auto_load_task_model"] = False
+    router_no_auto = ModelRouter(config)
+    assert router_no_auto.select_model(RequestType.TASK, feature="coding", require_heavy_feature=True) == "small-model:1"
+    assert router_no_auto.pending_model_switch is None
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

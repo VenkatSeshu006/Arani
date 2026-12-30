@@ -94,3 +94,114 @@ def test_literal_spreadsheet_text(tmp_path):
     with ZipFile(tmp_path / "raw.xlsx") as archive:
         xml = archive.read("xl/worksheets/sheet1.xml")
         assert b"=1+2" in xml and b"<f>" not in xml
+
+
+def test_exact_window_and_no_false_resize(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from tools.advanced_desktop_tools import WindowManager
+    from core.loop_detector import LoopDetector
+
+    a = SimpleNamespace(title="Editor", width=10, height=10, resizeTo=lambda w, h: None)
+    b = SimpleNamespace(title="Editor notes")
+    manager = WindowManager.__new__(WindowManager)
+    manager.backend = "pygetwindow"
+    monkeypatch.setitem(sys.modules, "pygetwindow", SimpleNamespace(getWindowsWithTitle=lambda title: [b, a]))
+    assert manager._prefer_exact([a, b], "EDITOR") == [a]
+    assert not manager.resize_window(800, 600, "Editor")["success"]
+    detector = LoopDetector()
+    for _ in range(3):
+        detector.record("lookup", {"key": "a"}, result="one")
+        detector.record("lookup", {"key": "b"}, result="two")
+    assert detector.should_block("lookup", {"key": "a"})
+
+
+@pytest.mark.parametrize("request_text,tool", [
+    ("Find my spreadsheet in the workspace", "find_workspace_files"),
+    ("Buscar archivo trimestral", "find_workspace_files"),
+    ("Trouver le fichier de ventes", "find_workspace_files"),
+    ("Meri file dhundo", "find_workspace_files"),
+    ("Can I meet the deadline?", "preview_work_capacity"),
+    ("Trim the interview.mp4", "edit_video"),
+    ("Add subtitles to demo.mov", "caption_video"),
+])
+def test_intent_stays_in_small_tool_budget(request_text, tool):
+    from core.agent import _select_prompt_tools
+    catalog = [{"name": f"other_{i}", "description": request_text} for i in range(50)]
+    catalog[:4] = [{"name": n} for n in ("list_files", "read_file", "run_python", "web_search")]
+    catalog.append({"name": tool})
+    selected = _select_prompt_tools(catalog, request_text, max_tools=4)
+    assert selected[0]["name"] == tool and len(selected) == 4
+
+
+def test_model_cannot_turn_list_request_into_calendar_write(tmp_path):
+    from core.pi_runtime import PiAgentRuntime
+    from tools.registry import ToolRegistry
+
+    called = []
+    registry = ToolRegistry()
+    registry.register(name="manage_scheduled_task", description="Schedule",
+                      function=lambda operation: called.append(operation))
+    replies = iter(['{"action":"manage_scheduled_task","arguments":{"operation":"create"}}', "Done."])
+    class Model:
+        def chat(self, **kwargs):
+            return next(replies, "Done.")
+    PiAgentRuntime(llm=Model(), arani_root=tmp_path, registry=registry).run("List my scheduled tasks")
+    assert not called
+
+
+def test_monitor_placement_verifies_bounds_without_touching_desktop(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from tools import advanced_desktop_tools as desktop
+    from core.frontdoor import _handle_windows_desktop_command
+
+    bounds = []
+    native = SimpleNamespace(GetWindowText=lambda hwnd: "Editor", IsIconic=lambda hwnd: False,
+                             GetWindowPlacement=lambda hwnd: (0, 1),
+                             MoveWindow=lambda hwnd, x, y, w, h, repaint: bounds.append((x,y,x+w,y+h)),
+                             GetWindowRect=lambda hwnd: bounds[-1])
+    screens = [{"Flags": 0, "Monitor": (-1280,0,0,800), "Work": (-1280,0,0,760)},
+               {"Flags": 1, "Monitor": (0,0,1920,1080), "Work": (0,0,1920,1040)}]
+    api = SimpleNamespace(EnumDisplayMonitors=lambda: [(0,), (1,)], GetMonitorInfo=screens.__getitem__)
+    monkeypatch.setattr(desktop, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setitem(sys.modules, "win32api", api)
+    monkeypatch.setitem(sys.modules, "win32gui", native)
+    monkeypatch.setitem(sys.modules, "win32con", SimpleNamespace(SW_MAXIMIZE=3))
+    monkeypatch.setattr(desktop.WindowManager, "_find_win32_windows", lambda self, title: [(9, "Editor")])
+    assert _handle_windows_desktop_command("snap Editor to the right on monitor 2")["status"] == "completed"
+    assert bounds == [(-640, 0, 0, 760)]
+    assert _handle_windows_desktop_command("move Editor to monitor 3")["status"] == "needs_review"
+    assert len(bounds) == 1
+
+
+def test_open_reuses_one_owner_and_refuses_ambiguous_match(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from tools import advanced_desktop_tools as desktop
+
+    focused = []
+    hits = [(7, "Notes")]
+    monkeypatch.setattr(desktop, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setitem(sys.modules, "win32gui", SimpleNamespace(
+        IsIconic=lambda hwnd: False, SetForegroundWindow=focused.append,
+        GetForegroundWindow=lambda: focused[-1]))
+    monkeypatch.setattr(desktop.WindowManager, "_find_win32_windows", lambda self, title: hits)
+    monkeypatch.setattr(desktop.WindowManager, "_window_owner", lambda self, hwnd: "notepad.exe")
+    launcher = desktop.ApplicationLauncher()
+    monkeypatch.setattr(launcher, "launch_application", lambda name: {"launched": name})
+    assert launcher.open_or_focus("notepad")["reused"]
+    hits.append((8, "Draft"))
+    assert launcher.open_or_focus("notepad")["matches"] == ["Notes", "Draft"]
+    assert focused == [7]
+    hits.clear()
+    assert launcher.open_or_focus("notepad") == {"launched": "notepad"}
+
+
+def test_system_status_missing_sensors_and_zero_values():
+    from tools.system_status import describe_status
+    data = {"disk_free_gib": 0, "disk_total_gib": 100}
+    assert describe_status(data) == "Disk 0 of 100 GiB free"
+    data.update(cpu_percent=0, battery_percent=0, plugged_in=False)
+    summary = describe_status(data)
+    assert "CPU 0%" in summary and "Battery 0%" in summary and "On battery" in summary

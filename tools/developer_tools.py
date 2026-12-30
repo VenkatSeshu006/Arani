@@ -183,15 +183,13 @@ class DeveloperTools:
             backup_path.write_bytes(target.read_bytes())
 
         target.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            from core.checkpoints import CheckpointManager
-            CheckpointManager(self.fs._resolve(".arani_checkpoints")).snapshot(target, reason="safe_write_file")
-        except Exception:
-            pass
-        temp_path = target.with_name(target.name + ".arani_tmp")
+        from tempfile import NamedTemporaryFile
+        temp = NamedTemporaryFile(dir=target.parent, mode="w", encoding="utf-8", delete=False)
+        temp_path = Path(temp.name)
         target_replaced = False
         try:
-            temp_path.write_text(content, encoding="utf-8")
+            with temp:
+                temp.write(content)
             if (
                 expected_current_sha256 is not None
                 and self._file_state(target) != expected_current_sha256
@@ -199,6 +197,9 @@ class DeveloperTools:
                 raise RuntimeError(
                     "File changed after approval; review the updated diff before writing."
                 )
+            from core.checkpoints import CheckpointManager
+            CheckpointManager(self.fs._resolve(".arani_checkpoints")).snapshot(
+                target, reason="safe_write_file", expected_after=self._file_state(temp_path))
             temp_path.replace(target)
             target_replaced = True
             verified = target.read_text(encoding="utf-8") == content

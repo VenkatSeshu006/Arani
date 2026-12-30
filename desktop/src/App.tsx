@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   Activity,
   ArrowUpRight,
@@ -211,11 +211,18 @@ async function readApiConnection(): Promise<ApiConnection> {
 
 import { AgentConsole, type SkinId } from './AgentConsole'
 import { PreviewRail } from './PreviewRail'
-import { ChatDock, type ChatDockMode } from './ChatDock'
+import { ChatComposer, ChatDock, type ChatDockMode } from './ChatDock'
 
 const PluginManager = lazy(() => import('./PluginManager'))
 const CRMWorkspace = lazy(() => import('./CRMWorkspace'))
 const FloatingSkydive = lazy(() => import('./FloatingSkydive'))
+
+function isConversationRecord(task: AraniTask): boolean {
+  if (task.status === 'answered') return true
+  const routed = [...task.events].reverse().find((event) => typeof event.data?.intent === 'string')
+  const intent = typeof routed?.data?.intent === 'string' ? routed.data.intent.toUpperCase() : ''
+  return intent === 'CHAT' || intent === 'QUESTION' || intent === 'CLARIFY'
+}
 
 function App() {
   const [activeSection, setActiveSection] = useState<SectionId>('home')
@@ -248,6 +255,7 @@ function App() {
   const [executionStatus, setExecutionStatus] = useState<string | null>(null)
   const [taskRecords, setTaskRecords] = useState<AraniTask[]>([])
   const [taskRecordsError, setTaskRecordsError] = useState<string | null>(null)
+  const realTasks = useMemo(() => taskRecords.filter((task) => !isConversationRecord(task)), [taskRecords])
   const [messages, setMessages] = useState<ConversationMessage[]>([])
   const [conversationId] = useState(() => crypto.randomUUID())
   const [approvals, setApprovals] = useState<AraniApproval[]>([])
@@ -663,8 +671,8 @@ function App() {
               const isActive = activeSection === item.id
               const NavIcon = item.icon
               const count =
-                item.id === 'tasks' && taskRecords.length > 0
-                  ? taskRecords.length
+                item.id === 'tasks' && realTasks.length > 0
+                  ? realTasks.length
                   : item.id === 'chat' && messages.length > 0
                     ? messages.length
                     : null
@@ -742,7 +750,7 @@ function App() {
             {activeSection === 'home' ? (
               <HomeView
                 connection={connection}
-                tasks={taskRecords}
+                tasks={realTasks}
                 adminItems={adminItems}
                 approvalsCount={approvals.length}
                 onQuickPrompt={fillPrompt}
@@ -752,7 +760,23 @@ function App() {
                 }}
               />
             ) : activeSection === 'chat' ? (
-              <ChatView connection={connection} messages={messages} executionStatus={executionStatus} />
+              <ChatView
+                connection={connection}
+                messages={messages}
+                executionStatus={executionStatus}
+                composer={(
+                  <ChatComposer
+                    isConnected={isConnected}
+                    prompt={prompt}
+                    setPrompt={setPrompt}
+                    sending={sending}
+                    canSubmit={canSubmit}
+                    requestError={requestError}
+                    onClearError={() => setRequestError(null)}
+                    onSubmit={handleSubmit}
+                  />
+                )}
+              />
             ) : activeSection === 'integrations' ? (
               <Suspense fallback={<p role="status">Loading plugins...</p>}><PluginManager /></Suspense>
             ) : activeSection === 'crm' ? (
@@ -761,7 +785,7 @@ function App() {
               <TaskRecordsView
                 section={activeSection}
                 connection={connection}
-                tasks={taskRecords}
+                tasks={activeSection === 'tasks' ? realTasks : taskRecords}
                 error={taskRecordsError}
                 onRetry={refreshTaskList}
               />
@@ -775,8 +799,8 @@ function App() {
               <ContextRail
                 connection={connection}
                 approvalsCount={approvals.length}
-                tasksCount={taskRecords.length}
-                tasks={taskRecords}
+                tasksCount={realTasks.length}
+                tasks={realTasks}
                 approvals={approvals}
                 skin={skin}
                 onRetry={refreshConnection}
@@ -790,8 +814,8 @@ function App() {
           <ContextRail
             connection={connection}
             approvalsCount={approvals.length}
-            tasksCount={taskRecords.length}
-            tasks={taskRecords}
+            tasksCount={realTasks.length}
+            tasks={realTasks}
             approvals={approvals}
             skin={skin}
             onRetry={refreshConnection}
@@ -1117,10 +1141,11 @@ function ConnectionBadge({ connection, onRetry }: { connection: ApiConnection; o
   )
 }
 
-function ChatView({ connection, messages, executionStatus }: {
+function ChatView({ connection, messages, executionStatus, composer }: {
   connection: ApiConnection
   messages: ConversationMessage[]
   executionStatus: string | null
+  composer?: ReactNode
 }) {
   return (
     <div className="group-card">
@@ -1167,6 +1192,7 @@ function ChatView({ connection, messages, executionStatus }: {
             <span>The local API is offline. Your message will not be sent.</span>
           </div>
         )}
+        {composer && <div style={{ marginTop: 16 }}>{composer}</div>}
       </div>
     </div>
   )

@@ -52,6 +52,22 @@ class Task:
         )
 
 
+class TaskSignal(threading.Event):
+    """Carry additional instructions to the next cooperating agent turn."""
+    def __init__(self):
+        super().__init__()
+        from queue import Queue
+        self.instructions = Queue(maxsize=8)
+
+    def drain(self):
+        from queue import Empty
+        while not self.is_set():
+            try:
+                yield self.instructions.get_nowait()
+            except Empty:
+                break
+
+
 class TaskStore:
     """Thread-safe task storage with asyncio event subscription and cancellation."""
 
@@ -133,7 +149,7 @@ class TaskStore:
                 events=events,
             )
             self.tasks[task_id] = task
-            self._cancel_events[task_id] = threading.Event()
+            self._cancel_events[task_id] = TaskSignal()
 
     def _persist_task(self, task: Task) -> None:
         if self.persistence is None:
@@ -177,7 +193,7 @@ class TaskStore:
                 created_at=now,
                 updated_at=now,
             )
-            self._cancel_events[task_id] = threading.Event()
+            self._cancel_events[task_id] = TaskSignal()
             self._persist_task(self.tasks[task_id])
         return task_id
 
@@ -197,7 +213,7 @@ class TaskStore:
             task.status = "queued"
             task.result = task.error = None
             task.updated_at = _utc_now()
-            self._cancel_events[task_id] = threading.Event()
+            self._cancel_events[task_id] = TaskSignal()
             self._persist_task(task)
             return True
 

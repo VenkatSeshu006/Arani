@@ -4,6 +4,8 @@ These are the current operator and release documents for Arani. Historical plans
 
 ## Start here
 
+- [Assistant workflows](assistant-workflows.md) covers reminders, local controls, verification and undo.
+- [Windows desktop](../native/arani-desktop/README.md) explains the native panels and build commands.
 - [Development milestones](MILESTONES.md)
 
 - [Operations](OPERATIONS.md) — local setup, supported workflows, approvals, privacy/network behavior, troubleshooting, and known limits.

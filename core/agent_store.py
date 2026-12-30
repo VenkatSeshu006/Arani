@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import base64
+import os
+import tempfile
 import re
 from pathlib import Path
 from typing import Any
@@ -99,7 +102,29 @@ class AgentDirectoryStore:
         if not isinstance(data, dict):
             raise TypeError("Expected a dict for JSON store payload.")
         self.agent_dir.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        encoded = (json.dumps(data, indent=2, sort_keys=True) + "\n").encode()
+        with tempfile.NamedTemporaryFile(dir=self.agent_dir, delete=False) as stream:
+            tmp = Path(stream.name)
+            stream.write(encoded)
+        try:
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    def _auth_profiles(self):
+        if not self.auth_path.exists():
+            return {}
+        stored = json.loads(self.auth_path.read_text(encoding="utf-8"))
+        if isinstance(stored, dict) and stored.get("format") == "windows-dpapi-v1":
+            if os.name != "nt":
+                raise RuntimeError("This authentication store needs its original Windows account.")
+            import win32crypt
+            protected = base64.b64decode(stored["payload"], validate=True)
+            _, data = win32crypt.CryptUnprotectData(protected, self.sanitized_agent_id.encode(), None, None, 1)
+            stored = json.loads(data)
+        if not isinstance(stored, dict):
+            raise ValueError("Invalid agent authentication store.")
+        return stored
 
     def get_model_config(self) -> dict[str, Any]:
         """Return this agent's model configuration from models.json."""
@@ -114,7 +139,7 @@ class AgentDirectoryStore:
         if not isinstance(provider, str) or not provider.strip():
             raise ValueError("provider must be a non-empty string.")
         key = provider.strip()
-        profiles = self._read_json_dict(self.auth_path)
+        profiles = self._auth_profiles()
         profile = profiles.get(key)
         return dict(profile) if isinstance(profile, dict) else None
 
@@ -125,8 +150,14 @@ class AgentDirectoryStore:
         if not isinstance(data, dict):
             raise TypeError("Auth profile data must be a dict.")
         key = provider.strip()
-        profiles = self._read_json_dict(self.auth_path)
+        profiles = self._auth_profiles()
         profiles[key] = dict(data)
+        if os.name == "nt":
+            import win32crypt
+            protected = win32crypt.CryptProtectData(
+                json.dumps(profiles).encode(), "Arani agent profiles",
+                self.sanitized_agent_id.encode(), None, None, 1)
+            profiles = {"format": "windows-dpapi-v1", "payload": base64.b64encode(protected).decode("ascii")}
         self._write_json_dict(self.auth_path, profiles)
 
     def get_session_state(self) -> dict[str, Any]:

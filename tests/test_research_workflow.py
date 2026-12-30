@@ -415,3 +415,28 @@ def test_default_fast_research_uses_cheap_numeric_audit_and_single_llm_call():
     assert bad["success"] is False
     assert bad["claim_support_status"] == "insufficient"
     assert bad["report_quality"] == "needs_review"
+
+
+def test_evidence_uses_whole_numbers_and_quoted_text():
+    workflow = ResearchWorkflow()
+    source = [{"id": "S1", "content": "25% reported steady demand in 2026."}]
+    for claim in ('5% reported steady demand', '25% reported "falling demand"', '202 people'):
+        assert workflow._check_claims_cheap(claim + " [S1].", source)["claim_support_status"] == "insufficient"
+    assert workflow._check_claims_cheap('25% reported "steady demand" [S1].', source)["claim_support_status"] == "supported"
+
+
+def test_research_skips_duplicate_fragments_and_survives_timeout():
+    web = make_web([make_source(url="https://example.org/broken"), make_source(),
+                    make_source(url="https://example.com#other")])
+    def fetch(url):
+        if "broken" in url:
+            raise TimeoutError()
+        return {"success": True, "content": "Grounded content"}
+    web.fetch_webpage.side_effect = fetch
+    browser = Mock()
+    browser.render_webpage.side_effect = TimeoutError()
+    llm = Mock()
+    llm.generate.return_value = "Grounded content [S2]."
+    result = ResearchWorkflow(llm, web, browser).research_topic_ai("check sources")
+    assert result["sources_retrieved"] == 1
+    assert web.fetch_webpage.call_count == 2

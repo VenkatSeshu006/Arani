@@ -2061,6 +2061,11 @@ body.compact .rail-card {
   position: fixed;
   width: min(388px, calc(100vw - 28px));
   height: min(520px, calc(100vh - 36px));
+  min-width: 320px;
+  min-height: 360px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 24px);
+  resize: both;
   background: var(--bg-surface);
   border: 1px solid var(--accent-primary);
   border-radius: 20px;

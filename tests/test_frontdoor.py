@@ -321,6 +321,45 @@ def test_cloud_rate_limit_remembers_reset_and_logs_real_model(monkeypatch, caplo
     AraniLLM._cloud_rate_limit_until.clear()
 
 
+def test_outer_request_takes_priority_over_embedded_commands(tmp_path):
+    llm = _ChatSpyLLM()
+    hub = _hub(tmp_path, llm=llm)
+    for prompt in (
+        "How do I create a plugin?",
+        "Explain how to set a reminder",
+        "Don't open Chrome, just explain what it does",
+        "Explain how web search works",
+        "Explain why git status failed",
+    ):
+        result = handle_message(prompt, "api", hub=hub)
+        assert result["lane"] == 6, prompt
+        assert result["answer"] == llm.reply
+    assert len(llm.calls) == 5
+
+
+def test_workspace_work_reaches_agent_intact(tmp_path, monkeypatch):
+    hub = _hub(tmp_path, llm=_ChatSpyLLM("invalid classifier response"))
+    calls = []
+
+    def capture(text, **kwargs):
+        calls.append((text, kwargs["mode"]))
+        return {"intent": "TASK", "status": "completed"}
+
+    monkeypatch.setattr(hub, "handle_request", capture)
+    for prompt in (
+        "Review the latest changes in my repo",
+        "Search for TODO in my repo",
+        "Search for TODO in app.py",
+        "Build a news dashboard",
+        "Write a script to find clients",
+        "How is everything going? Run pytest",
+        "Fix my login bug",
+    ):
+        result = handle_message(prompt, "api", hub=hub)
+        assert result["lane"] == 7, prompt
+        assert calls.pop() == (prompt, "agent")
+
+
 def test_json_intent_router_handles_natural_phrasing_without_regex(tmp_path):
     class _JsonRouterLLM:
         model_id = "qwen2.5-0.5b-instruct-generic-gpu:4"
@@ -1115,3 +1154,23 @@ def test_recurring_chat_reminder_waits_one_interval(tmp_path):
     assert "15:25" in answer["answer"] and "Every 15" in answer["answer"]
     job, = SchedulerStore(tmp_path / "data" / "arani_scheduler.db").list_jobs()
     assert job.next_run == now.replace(minute=25).isoformat()
+
+
+def test_local_routine_clock_and_undo_by_owner(tmp_path):
+    from datetime import timedelta
+    from core.scheduler.engine import SchedulerEngine
+
+    hub = _hub(tmp_path)
+    now = datetime(2030, 1, 4, 8, tzinfo=timezone(timedelta(hours=5, minutes=30)))
+    def ask(text, user=1):
+        return handle_message(text, "cli", user, hub=hub, now=now)
+    assert ask("remind me weekdays at 9 am to stretch")["status"] == "completed"
+    store = SchedulerStore(tmp_path / "data" / "arani_scheduler.db")
+    now = now.replace(hour=9)
+    assert SchedulerEngine(store, lambda job: None, clock=lambda: now).run_pending()
+    assert datetime.fromisoformat(store.list_jobs()[0].next_run) == now + timedelta(days=3)
+    ask("start a 2 minute timer")
+    ask("start a 5 minute timer")
+    assert ask("undo last timer", 2)["status"] == "needs_review"
+    assert ask("undo last timer")["status"] == "completed"
+    assert [job.task for job in store.pending_reminders("cli", "1", timers_only=True)] == ["2 minute timer finished"]

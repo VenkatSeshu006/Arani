@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import sys
 import threading
@@ -48,6 +49,13 @@ _DEFAULT_COLLECTOR = TelemetryCollector()
 
 
 def record_telemetry(event_type: str, **fields: Any) -> dict[str, Any]:
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        now = datetime.now(timezone.utc)
+        payload: dict[str, Any] = {"ts": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "type": str(event_type)}
+        for k, v in fields.items():
+            if v is not None:
+                payload[k] = v
+        return payload
     return _DEFAULT_COLLECTOR.record(event_type, **fields)
 
 
