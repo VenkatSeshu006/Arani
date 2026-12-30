@@ -123,7 +123,6 @@ pub enum Command {
     Send(String),
     Cancel,
     Refresh,
-    Mode(String),
     Inspect(String),
     Resolve(String, bool),
     Steer(String, String),
@@ -279,7 +278,7 @@ pub fn worker(rx: Receiver<Command>, tx: Sender<Event>) {
     let mut restoring = !history.is_empty();
     let mut shown = std::collections::HashSet::new();
     let mut wait = 0;
-    let mut mode = "auto".to_string();
+    let mode = "auto".to_string();
     let mut notifications = std::time::Instant::now();
     loop {
         let cmd = rx.recv_timeout(Duration::from_millis(wait));
@@ -317,10 +316,6 @@ pub fn worker(rx: Receiver<Command>, tx: Sender<Event>) {
                 }
             }
             match &cmd {
-                Ok(Command::Mode(value)) => {
-                    mode = value.clone();
-                    let _ = tx.send(Event::Notice(format!("Routing mode: {mode}")));
-                }
                 Ok(Command::Resolve(id, approved)) => {
                     shown.remove(id);
                     request(

@@ -55,12 +55,23 @@ class AraniLLM:
     _restart_lock = threading.Lock()
     _generation_lock = threading.RLock()
     LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+    LOCAL_BACKENDS: tuple[tuple[str, str], ...] = (
+        ("foundry", "http://127.0.0.1:64733/v1"),
+        ("lmstudio", "http://127.0.0.1:1234/v1"),
+        ("ollama", "http://127.0.0.1:11434/v1"),
+        ("llamacpp", "http://127.0.0.1:8080/v1"),
+        ("vllm", "http://127.0.0.1:8000/v1"),
+    )
     CLOUD_PROVIDERS: dict[str, tuple[str, str, str]] = {
         "groq": ("https://api.groq.com/openai/v1", "GROQ_API_KEY", "openai/gpt-oss-120b"),
         "huggingface": ("https://router.huggingface.co/v1", "HF_TOKEN", "Qwen/Qwen2.5-72B-Instruct"),
         "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY", "qwen/qwen-2.5-72b-instruct"),
         "openai": ("https://api.openai.com/v1", "OPENAI_API_KEY", "gpt-4o-mini"),
         "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai/", "GEMINI_API_KEY", "gemini-2.5-flash"),
+        "deepseek": ("https://api.deepseek.com/v1", "DEEPSEEK_API_KEY", "deepseek-chat"),
+        "mistral": ("https://api.mistral.ai/v1", "MISTRAL_API_KEY", "mistral-small-latest"),
+        "xai": ("https://api.x.ai/v1", "XAI_API_KEY", "grok-2-latest"),
+        "together": ("https://api.together.xyz/v1", "TOGETHER_API_KEY", "meta-llama/Llama-3.3-70B-Instruct-Turbo"),
     }
     _endpoint_cache: tuple[float, str, str] | None = None
     _model_tools: dict[tuple[str, str], bool] = {}
@@ -145,7 +156,11 @@ class AraniLLM:
             if detected is None:
                 if enabled_val is True:
                     if req_provider == "auto":
-                        raise ConnectionError("No cloud API key found in .env or environment (supported: GROQ_API_KEY, OPENROUTER_API_KEY, GEMINI_API_KEY, HF_TOKEN, OPENAI_API_KEY).")
+                        raise ConnectionError(
+                            "No cloud API key found in .env or environment (supported: "
+                            + ", ".join(self.CLOUD_PROVIDERS[p][1] for p in self._CLOUD_PRIORITY)
+                            + ")."
+                        )
                     env_key = self.CLOUD_PROVIDERS[req_provider][1]
                     raise ConnectionError(f"Missing {env_key} for cloud provider '{req_provider}'. Run `/connect {req_provider}` first.")
                 use_cloud = False
@@ -270,7 +285,7 @@ class AraniLLM:
         self.base_url = endpoint
         self.client = OpenAI(base_url=endpoint, api_key="arani-local", timeout=120.0, max_retries=0)
 
-    _CLOUD_PRIORITY = ("gemini", "groq", "openrouter", "huggingface", "openai")
+    _CLOUD_PRIORITY = ("gemini", "groq", "openrouter", "huggingface", "openai", "deepseek", "mistral", "xai", "together")
 
     @classmethod
     def _detect_cloud_provider(
@@ -346,8 +361,36 @@ class AraniLLM:
         return f"http://{parsed.hostname}:{port}/v1"
 
     @classmethod
+    def _probe_openai_endpoint(cls, url: str, timeout: float = 0.5) -> bool:
+        """Fast loopback HTTP probe checking whether an OpenAI-compatible `/models` route responds."""
+        import urllib.request
+
+        try:
+            normalized = cls._validate_local_endpoint(url)
+            req = urllib.request.Request(f"{normalized}/models", method="GET")
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                if getattr(resp, "status", 0) != 200:
+                    return False
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+                return isinstance(data, dict) and ("data" in data or "models" in data)
+        except Exception:
+            return False
+
+    @classmethod
+    def discover_local_backends(cls, *, timeout: float = 0.5) -> list[dict[str, object]]:
+        """Probe well-known local OpenAI-compatible backends (Foundry, LM Studio, Ollama, llama.cpp, vLLM)."""
+        return [
+            {
+                "backend": name,
+                "base_url": url,
+                "online": cls._probe_openai_endpoint(url, timeout=timeout),
+            }
+            for name, url in cls.LOCAL_BACKENDS
+        ]
+
+    @classmethod
     def _discover_foundry_endpoint(cls, configured_url: str) -> str:
-        """Discover Foundry endpoint or validate local configuration fallback (cached 20s)."""
+        """Discover a live local OpenAI-compatible endpoint (Foundry CLI, configured URL, or LM Studio/Ollama/llama.cpp/vLLM)."""
         now = time.monotonic()
         cached = cls._endpoint_cache
         if cached and cached[1] == configured_url and (now - cached[0]) < cls._CACHE_TTL_SECONDS:
@@ -381,10 +424,24 @@ class AraniLLM:
         except Exception as exc:
             print(f"[Arani] Endpoint discovery unavailable: {exc}")
 
-        endpoint = cls._validate_local_endpoint(configured_url)
-        cls._endpoint_cache = (now, configured_url, endpoint)
-        print(f"[Arani] Using validated local endpoint fallback: {endpoint}")
-        return endpoint
+        configured = cls._validate_local_endpoint(configured_url)
+        if cls._probe_openai_endpoint(configured):
+            cls._endpoint_cache = (now, configured_url, configured)
+            return configured
+
+        for name, candidate in cls.LOCAL_BACKENDS:
+            if candidate == configured:
+                continue
+            if cls._probe_openai_endpoint(candidate):
+                cls._endpoint_cache = (now, configured_url, candidate)
+                if candidate not in cls._announced:
+                    cls._announced.add(candidate)
+                    print(f"[Arani] Local {name} endpoint discovered: {candidate}")
+                return candidate
+
+        cls._endpoint_cache = (now, configured_url, configured)
+        print(f"[Arani] Using validated local endpoint fallback: {configured}")
+        return configured
 
     @property
     def context_capacity(self):

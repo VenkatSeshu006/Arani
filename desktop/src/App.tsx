@@ -18,6 +18,7 @@ import {
   ListTodo,
   LockKeyhole,
   MessageSquare,
+  Mic,
   Moon,
   PanelRightClose,
   PanelRightOpen,
@@ -216,6 +217,10 @@ import { ChatComposer, ChatDock, type ChatDockMode } from './ChatDock'
 const PluginManager = lazy(() => import('./PluginManager'))
 const CRMWorkspace = lazy(() => import('./CRMWorkspace'))
 const FloatingSkydive = lazy(() => import('./FloatingSkydive'))
+const LiveVoicePanel = lazy(() => import('./LiveVoicePanel'))
+const KnowledgePanel = lazy(() => import('./KnowledgePanel'))
+const WifiControlCard = lazy(() => import('./WifiControlCard'))
+const RemotePairingCard = lazy(() => import('./RemotePairingCard'))
 
 function isConversationRecord(task: AraniTask): boolean {
   if (task.status === 'answered') return true
@@ -246,6 +251,7 @@ function App() {
   const [inlineSearchOpen, setInlineSearchOpen] = useState(false)
   const [inlineFilter, setInlineFilter] = useState('')
   const [skydiveOpen, setSkydiveOpen] = useState(false)
+  const [liveVoiceOpen, setLiveVoiceOpen] = useState(false)
   const [connection, setConnection] = useState<ApiConnection>({ status: 'checking' })
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
@@ -611,6 +617,15 @@ function App() {
           <button
             type="button"
             className="btn"
+            onClick={() => setLiveVoiceOpen((v) => !v)}
+            title="Toggle Gemini Live full-duplex voice"
+          >
+            <Mic size={15} />
+            <span>Live</span>
+          </button>
+          <button
+            type="button"
+            className="btn"
             onClick={() => setSkydiveOpen((v) => !v)}
             title="Toggle floating Skydive"
           >
@@ -781,6 +796,14 @@ function App() {
               <Suspense fallback={<p role="status">Loading plugins...</p>}><PluginManager /></Suspense>
             ) : activeSection === 'crm' ? (
               <Suspense fallback={<p role="status">Loading Leads & CRM...</p>}><CRMWorkspace /></Suspense>
+            ) : activeSection === 'knowledge' ? (
+              <Suspense fallback={<p role="status">Loading Memory & Knowledge...</p>}><KnowledgePanel /></Suspense>
+            ) : activeSection === 'settings' ? (
+              <div style={{ display: 'grid', gap: 16 }}>
+                <Suspense fallback={<p role="status">Loading Wi-Fi control...</p>}><WifiControlCard /></Suspense>
+                <Suspense fallback={<p role="status">Loading Remote HUD pairing...</p>}><RemotePairingCard /></Suspense>
+                <SectionView section={activeSection} connection={connection} onRetry={refreshConnection} />
+              </div>
             ) : activeSection === 'tasks' || activeSection === 'activity' ? (
               <TaskRecordsView
                 section={activeSection}
@@ -874,6 +897,10 @@ function App() {
           </section>
         </div>
       )}
+
+      <Suspense fallback={null}>
+        <LiveVoicePanel open={liveVoiceOpen} onClose={() => setLiveVoiceOpen(false)} />
+      </Suspense>
 
       <Suspense fallback={null}>
         <FloatingSkydive

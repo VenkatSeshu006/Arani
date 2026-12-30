@@ -15,7 +15,7 @@ HELP = """Native commands
 /steer instruction (next agent turn)
 /preview   /organize   /move old.txt | new.txt   /copy old.txt | new.txt
 /trash file.txt   /history   /undo   /rollback workspace-relative-file
-/volume 0-100   /brightness 0-100   /theme dark or light   /wallpaper desktop-image.jpg
+/volume 0-100   /brightness 0-100   /theme dark or light   /wallpaper desktop-image.jpg   /wifi on or off
 Desktop paths are relative to your Desktop. Trash moves to Arani Trash.
 Watches send the supplied topic to news search every 30 minutes.
 Startup and idle reminders run while Arani Desktop is open."""
@@ -59,11 +59,147 @@ def plan(desktop):
                 yield file.name, str(Path(folder) / file.name)
 
 
+def wifi_status() -> dict[str, object]:
+    """Read Wi-Fi adapter state across Windows (`netsh`), macOS (`networksetup`), and Linux (`nmcli`)."""
+    import re
+    import shutil
+    import subprocess
+
+    if sys.platform == "darwin" and shutil.which("networksetup"):
+        try:
+            proc = subprocess.run(["networksetup", "-getairportpower", "en0"], capture_output=True, text=True, timeout=5, check=False)
+            out = (proc.stdout or "").lower()
+            state = "on" if "on" in out else ("off" if "off" in out else "unknown")
+            return {"available": proc.returncode == 0, "state": state, "interface": "en0", "ssid": "", "signal": ""}
+        except Exception as exc:
+            return {"available": False, "state": "unknown", "interface": "en0", "ssid": "", "signal": "", "error": str(exc)[:200]}
+
+    if sys.platform.startswith("linux") and shutil.which("nmcli"):
+        try:
+            proc = subprocess.run(["nmcli", "radio", "wifi"], capture_output=True, text=True, timeout=5, check=False)
+            out = (proc.stdout or "").strip().lower()
+            state = "on" if out == "enabled" else ("off" if out == "disabled" else "unknown")
+            return {"available": proc.returncode == 0, "state": state, "interface": "wifi", "ssid": "", "signal": ""}
+        except Exception as exc:
+            return {"available": False, "state": "unknown", "interface": "wifi", "ssid": "", "signal": "", "error": str(exc)[:200]}
+
+    if sys.platform != "win32":
+        return {"available": False, "state": "unknown", "interface": "", "ssid": "", "signal": ""}
+    try:
+        proc = subprocess.run(
+            ["netsh", "wlan", "show", "interfaces"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+            check=False,
+        )
+        out = proc.stdout or ""
+        if "no wireless interface" in out.lower() or (proc.returncode != 0 and not out.strip()):
+            return {"available": False, "state": "unknown", "interface": "", "ssid": "", "signal": ""}
+        name = (re.search(r"^\s*Name\s*:\s*(.+)$", out, re.MULTILINE) or [None, "Wi-Fi"])[1].strip()
+        raw_state = (re.search(r"^\s*State\s*:\s*(.+)$", out, re.MULTILINE) or [None, ""])[1].strip().lower()
+        ssid = (re.search(r"^\s*SSID\s*:\s*(.+)$", out, re.MULTILINE) or [None, ""])[1].strip()
+        signal = (re.search(r"^\s*Signal\s*:\s*(.+)$", out, re.MULTILINE) or [None, ""])[1].strip()
+        # Check adapter administrative state so disabled adapters report 'off'.
+        adm = subprocess.run(
+            ["netsh", "interface", "show", "interface", f"name={name}"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+            check=False,
+        )
+        adm_out = (adm.stdout or "").lower()
+        enabled = "disabled" not in adm_out
+        if not enabled:
+            state = "off"
+        elif "connected" in raw_state and "disconnected" not in raw_state:
+            state = "on"
+        else:
+            state = "on" if enabled else "off"
+        return {"available": True, "state": state, "raw_state": raw_state or ("enabled" if enabled else "disabled"), "interface": name, "ssid": ssid, "signal": signal}
+    except Exception as exc:
+        return {"available": False, "state": "unknown", "interface": "", "ssid": "", "signal": "", "error": str(exc)[:200]}
+
+
 def setting(kind, value=None):
+    if kind == "wifi":
+        import shutil
+        import subprocess
+
+        info = wifi_status()
+        if not info.get("available"):
+            raise ValueError(str(info.get("error") or "Wi-Fi adapter unavailable."))
+        iface = str(info.get("interface") or "Wi-Fi")
+        if value is not None:
+            norm = str(value).strip().lower()
+            if norm not in ("on", "off"):
+                raise ValueError("Use on or off.")
+            if sys.platform == "darwin" and shutil.which("networksetup"):
+                cmd = ["networksetup", "-setairportpower", iface, norm]
+            elif sys.platform.startswith("linux") and shutil.which("nmcli"):
+                cmd = ["nmcli", "radio", "wifi", norm]
+            else:
+                admin = "enabled" if norm == "on" else "disabled"
+                cmd = ["netsh", "interface", "set", "interface", f"name={iface}", f"admin={admin}"]
+            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=8, check=False)
+            if proc.returncode != 0:
+                detail = (proc.stderr or proc.stdout or "OS refused Wi-Fi change.").strip()
+                raise OSError(detail[:240])
+            time.sleep(0.3)
+            return str(wifi_status().get("state") or norm)
+        return str(info.get("state") or "unknown")
     if kind == "volume":
+        if sys.platform == "darwin":
+            import subprocess
+            if value is not None:
+                v = int(value)
+                if not 0 <= v <= 100:
+                    raise ValueError("Volume must be 0 to 100.")
+                subprocess.run(["osascript", "-e", f"set volume output volume {v}"], capture_output=True, timeout=5, check=True)
+            out = subprocess.run(["osascript", "-e", "output volume of (get volume settings)"], capture_output=True, text=True, timeout=5, check=True)
+            return (out.stdout or "").strip()
+        if sys.platform.startswith("linux"):
+            import re
+            import shutil
+            import subprocess
+            if shutil.which("pactl"):
+                if value is not None:
+                    v = int(value)
+                    if not 0 <= v <= 100:
+                        raise ValueError("Volume must be 0 to 100.")
+                    subprocess.run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{v}%"], capture_output=True, timeout=5, check=True)
+                out = subprocess.run(["pactl", "get-sink-volume", "@DEFAULT_SINK@"], capture_output=True, text=True, timeout=5, check=True)
+                m = re.search(r"(\d+)%", out.stdout or "")
+                return m.group(1) if m else "unknown"
+            raise ValueError("Linux volume control requires pactl.")
         from tools.windows_audio import volume
         return volume(value)
     if kind == "theme":
+        if sys.platform == "darwin":
+            import subprocess
+            if value is not None:
+                if value not in ("dark", "light"):
+                    raise ValueError("Use dark or light.")
+                flag = "true" if value == "dark" else "false"
+                subprocess.run(["osascript", "-e", f'tell app "System Events" to tell appearance preferences to set dark mode to {flag}'], capture_output=True, timeout=5, check=True)
+            out = subprocess.run(["osascript", "-e", 'tell app "System Events" to tell appearance preferences to get dark mode'], capture_output=True, text=True, timeout=5, check=True)
+            return "dark" if (out.stdout or "").strip().lower() == "true" else "light"
+        if sys.platform.startswith("linux"):
+            import shutil
+            import subprocess
+            if not shutil.which("gsettings"):
+                raise ValueError("Linux theme control requires gsettings.")
+            if value is not None:
+                if value not in ("dark", "light"):
+                    raise ValueError("Use dark or light.")
+                scheme = "prefer-dark" if value == "dark" else "prefer-light"
+                subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", scheme], capture_output=True, timeout=5, check=True)
+            out = subprocess.run(["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"], capture_output=True, text=True, timeout=5, check=True)
+            return "dark" if "dark" in (out.stdout or "").lower() else "light"
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
                             r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
@@ -127,7 +263,7 @@ def change(db, desktop, kind, arg):
         db.execute("DELETE FROM history WHERE id=?", (number,))
         db.commit()
         return f"Undid {action}."
-    if kind in ("volume", "brightness", "theme", "wallpaper"):
+    if kind in ("volume", "brightness", "theme", "wallpaper", "wifi"):
         before = setting(kind)
         if kind == "wallpaper":
             target = location(desktop, arg)
@@ -354,7 +490,7 @@ def run(command, root=ROOT, desktop=None):
                 if file.is_relative_to(workspace):
                     entries.append(f"Workspace {item['reason']}  {file.relative_to(workspace)}")
             return "\n".join(entries) or "No changes."
-        if op not in {"preview", "organize", "undo", "move", "copy", "trash", "volume", "brightness", "theme", "wallpaper"}:
+        if op not in {"preview", "organize", "undo", "move", "copy", "trash", "volume", "brightness", "theme", "wallpaper", "wifi"}:
             return HELP
         if desktop is None:
             from win32com.shell import shell, shellcon

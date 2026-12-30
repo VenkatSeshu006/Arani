@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod api;
+mod audio;
 mod deck;
 mod hud;
 mod media;
@@ -48,9 +49,15 @@ struct App {
     busy: bool,
 
     gaze: (f32, f32),
+    mouth: f32,
+    echo_guard: bool,
+    input_idx: usize,
+    output_idx: usize,
     slide: i32,
     sheet: &'static str,
     media: Option<media::Media>,
+    audio_tx: mpsc::Sender<f32>,
+    audio_rx: mpsc::Receiver<f32>,
 }
 unsafe fn log(h: HWND, msg: &str) {
     let text = wide(&format!(
@@ -385,6 +392,7 @@ fn main() {
             4,
         );
         let (gpu_tx, gpu_rx) = mpsc::channel();
+        let (audio_tx, audio_rx) = mpsc::channel();
         std::thread::spawn(move || metrics::gpu_samples(gpu_tx));
         let mut app = Box::new(App {
             metrics: Default::default(),
@@ -396,9 +404,15 @@ fn main() {
             busy: false,
 
             gaze: (0., 0.),
+            mouth: 0.0,
+            echo_guard: true,
+            input_idx: 0,
+            output_idx: 0,
             slide: 0,
             sheet: "",
             media: None,
+            audio_tx,
+            audio_rx,
         });
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, (&raw const *app) as _);
         let f = font((h / 53).clamp(14, 18), false);
@@ -644,7 +658,20 @@ fn main() {
                 }
                 WM_TIMER => {
                     let now = GetTickCount64();
-                    let mut dirty = app.busy || app.slide != 0 || now - last_paint >= 950;
+                    let mut dirty = app.busy || app.slide != 0 || app.mouth > 0.01 || now - last_paint >= 950;
+                    let mut got_audio = false;
+                    for raw_lvl in app.audio_rx.try_iter() {
+                        let gated = audio::apply_echo_guard(raw_lvl, app.busy, app.echo_guard);
+                        app.mouth += (gated - app.mouth) * 0.65;
+                        got_audio = true;
+                        dirty = true;
+                    }
+                    if !got_audio && app.mouth > 0.0 {
+                        app.mouth = (app.mouth * 0.82).max(0.0);
+                        if app.mouth < 0.01 {
+                            app.mouth = 0.0;
+                        }
+                    }
                     if app.face && app.sheet.is_empty() && IsIconic(hwnd) == 0 {
                         let mut cursor = zeroed();
                         let mut client = zeroed();

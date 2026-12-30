@@ -58,20 +58,127 @@ def exchange(board, batch):
                           for key, title, status, stamp in rows[:200]]}
 
 
+def build_pairing_url(host: str, port: int, token: str, *, scheme: str = "https") -> str:
+    """Build a pairing URL keeping the bearer token in the URL fragment (never in query/logs)."""
+    return f"{scheme}://{host}:{int(port)}/#token={token}"
+
+
+def render_remote_hud_html() -> str:
+    """Compact mobile-first Arani Remote HUD served over the HTTPS bridge."""
+    return """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Arani Remote HUD</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #00060a; color: #d8f8ff; padding: 16px; }
+    .card { background: #011018; border: 1px solid #0d3347; border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+    h1 { margin: 0 0 4px; font-size: 18px; letter-spacing: .08em; color: #8ffcff; }
+    .meta { font-size: 12px; color: #5aa3b3; }
+    form { display: flex; gap: 8px; margin-top: 10px; }
+    input { flex: 1; background: #001824; border: 1px solid #1a5c7a; border-radius: 8px; color: #e8fcff; padding: 10px; font-size: 14px; }
+    button { background: #008eaf; border: 0; border-radius: 8px; color: #001018; font-weight: 700; padding: 10px 14px; cursor: pointer; }
+    .item { padding: 8px 0; border-bottom: 1px solid #082330; display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
+    .item:last-child { border-bottom: 0; }
+    .badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #063142; color: #8ffcff; white-space: nowrap; }
+    .err { color: #ffb547; font-size: 13px; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>ARANI REMOTE HUD</h1>
+    <div id="status" class="meta">Checking session…</div>
+    <form id="add-form">
+      <input id="title" maxlength="240" placeholder="Quick-add task to Arani…" required />
+      <button type="submit">Add</button>
+    </form>
+    <div id="err" class="err"></div>
+  </div>
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <strong style="font-size:13px;">BOARD</strong>
+      <button id="refresh" type="button" style="padding:6px 10px;font-size:12px;">Refresh</button>
+    </div>
+    <div id="cards" class="meta" style="margin-top:8px;">Loading…</div>
+  </div>
+  <script>
+    const hash = new URLSearchParams(location.hash.slice(1));
+    const token = hash.get('token') || sessionStorage.getItem('arani_remote_token') || '';
+    if (hash.get('token')) {
+      sessionStorage.setItem('arani_remote_token', token);
+      history.replaceState(null, '', location.pathname);
+    }
+    const headers = () => ({ 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token });
+    const statusEl = document.getElementById('status');
+    const errEl = document.getElementById('err');
+    const cardsEl = document.getElementById('cards');
+    async function sync(tasks = []) {
+      errEl.textContent = '';
+      if (!token) { statusEl.textContent = 'Missing pairing token.'; cardsEl.textContent = 'Open using your pairing URL.'; return; }
+      const st = await fetch('/status', { headers: headers() });
+      if (!st.ok) { statusEl.textContent = 'Session expired or unauthorized.'; cardsEl.textContent = ''; return; }
+      const stData = await st.json();
+      statusEl.textContent = 'Connected · expires in ' + Math.max(0, Math.round(stData.expires_in_seconds / 60)) + ' min';
+      const res = await fetch('/sync', { method: 'POST', headers: headers(), body: JSON.stringify({ tasks }) });
+      if (!res.ok) { errEl.textContent = 'Sync failed (HTTP ' + res.status + ').'; return; }
+      const data = await res.json();
+      cardsEl.innerHTML = '';
+      for (const c of (data.cards || [])) {
+        const row = document.createElement('div'); row.className = 'item';
+        const t = document.createElement('span'); t.textContent = c.title;
+        const b = document.createElement('span'); b.className = 'badge'; b.textContent = c.status;
+        row.append(t, b); cardsEl.append(row);
+      }
+      if (!(data.cards || []).length) cardsEl.textContent = 'No tasks yet.';
+    }
+    document.getElementById('refresh').onclick = () => sync().catch(() => { errEl.textContent = 'Network error.'; });
+    document.getElementById('add-form').onsubmit = (e) => {
+      e.preventDefault();
+      const input = document.getElementById('title');
+      const title = input.value.trim();
+      if (!title) return;
+      input.value = '';
+      sync([{ id: crypto.randomUUID(), title }]).catch(() => { errEl.textContent = 'Failed to add task.'; });
+    };
+    sync().catch(() => { errEl.textContent = 'Unable to reach bridge.'; });
+  </script>
+</body>
+</html>"""
+
+
 def create_bridge(board, token):
+    from fastapi.responses import HTMLResponse
+
     if not isinstance(token, str) or len(token) < 32 or not token.isascii():
         raise ValueError("A session token is required.")
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
     expires = time.monotonic() + 3600
 
-    @app.post("/sync")
-    async def sync(request: Request):
-        from starlette.concurrency import run_in_threadpool
-
+    def _check_auth(request: Request) -> None:
         auth = request.headers.get("authorization", "").encode()
         if (request.url.scheme != "https" or time.monotonic() >= expires
                 or not secrets.compare_digest(auth, ("Bearer " + token).encode())):
             raise HTTPException(403, "Pairing unavailable.")
+
+    @app.get("/")
+    async def hud():
+        return HTMLResponse(render_remote_hud_html(), headers={"Cache-Control": "no-store"})
+
+    @app.get("/status")
+    async def status(request: Request):
+        _check_auth(request)
+        return JSONResponse(
+            {"ok": True, "expires_in_seconds": max(0, int(expires - time.monotonic()))},
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/sync")
+    async def sync(request: Request):
+        from starlette.concurrency import run_in_threadpool
+
+        _check_auth(request)
         payload = bytearray()
         async for chunk in request.stream():
             if len(payload) + len(chunk) > 65536:
@@ -105,7 +212,7 @@ def main():
         parser.error("Arani network access is disabled.")
     board = KanbanBoard(root / "data" / "arani_kanban.db")
     token = secrets.token_urlsafe(32)
-    print("One-hour pairing token (keep private):", token)
+    print("One-hour pairing URL (keep private):", build_pairing_url(str(args.host), args.port, token))
     uvicorn.run(create_bridge(board, token), host=str(args.host), port=args.port,
                 ssl_certfile=args.cert, ssl_keyfile=args.key, proxy_headers=False, access_log=False)
 

@@ -212,14 +212,22 @@ impl Canvas {
             let half_h = bh / 2;
             let mut pixels = vec![BG; (bw * bh) as usize];
             for &(xx, v, depth, color) in points {
+                let jaw = if v > 0.43 {
+                    a.mouth * 0.11 * ((v - 0.43) / 0.57).min(1.0)
+                } else {
+                    0.0
+                };
                 let px = half_w + ((xx * cos + depth * sin) * 128. * scale) as i32;
-                let py = half_h + ((v * 181. + depth * (7. + pitch * 128.)) * scale) as i32;
+                let py = half_h + (((v + jaw) * 181. + depth * (7. + pitch * 128.)) * scale) as i32;
                 if px < 0 || py < 0 || px >= bw || py >= bh {
                     continue;
                 }
                 let eye = color == 0xd9ffff;
+                let lip_open = color == 0x011424 && a.mouth > 0.08;
                 let tint = if eye && blink {
                     0x07465b
+                } else if lip_open {
+                    CYAN
                 } else if (v - scan).abs() < 0.013 {
                     ICE
                 } else {
@@ -227,7 +235,7 @@ impl Canvas {
                 };
                 let idx = (py * bw + px) as usize;
                 pixels[idx] = tint;
-                if ((eye && !blink) || color == 0x00e4ff) && px + 1 < bw {
+                if ((eye && !blink) || color == 0x00e4ff || lip_open) && px + 1 < bw {
                     pixels[idx + 1] = tint;
                 }
             }
@@ -272,7 +280,8 @@ impl Canvas {
                 }
             }
             let scale = (self.w as f32 / 1400.).min(self.h as f32 / 850.);
-            let pulse = (t * if a.busy { 12. } else { 4. }).sin();
+            let energy = a.mouth.max(if a.busy { 0.35 } else { 0.0 });
+            let pulse = (t * if a.busy { 12. } else { 4. }).sin() * (1. + energy * 1.4);
             let pen = SelectObject(self.dc, GetStockObject(NULL_PEN));
             let brush = SelectObject(self.dc, GetStockObject(DC_BRUSH));
             let (cx, cy) = (self.x(x), self.y(y));
@@ -288,11 +297,82 @@ impl Canvas {
             }
             SelectObject(self.dc, brush);
             SelectObject(self.dc, pen);
-            for i in 0..9 {
-                let angle = TAU * i as f32 / 9. - t;
-                self.arc(x, y, 112., angle, angle + 0.58, CYAN);
-                self.arc(x, y, 107., angle, angle + 0.32, ICE);
-                self.arc(x, y, 63. + pulse * 3., angle, angle + 0.60, ICE);
+            // True 3D perspective-projected orbital gimbal rings (depth-cued back vs front).
+            let fov = 420.0f32;
+            let yaw_g = t * 1.3 + a.gaze.0 * 0.8;
+            let pitch_g = t * 0.7 + a.gaze.1 * 0.5;
+            for &(ring_r, tilt_x, tilt_z, speed) in &[
+                (172.0f32, 0.55f32, 0.25f32, 1.0f32),
+                (152.0f32, -0.78f32, 0.62f32, -1.35f32),
+                (128.0f32, 1.08f32, -0.45f32, 1.8f32),
+            ] {
+                let rr = ring_r * (1.0 + energy * 0.14);
+                let (s_x, c_x) = (tilt_x + pitch_g).sin_cos();
+                let (s_z, c_z) = (tilt_z + yaw_g * speed).sin_cos();
+                let segs = 72usize;
+                for i in 0..segs {
+                    let a0 = TAU * i as f32 / segs as f32;
+                    let a1 = TAU * (i + 1) as f32 / segs as f32;
+                    let project = |ang: f32| -> (i32, i32, f32) {
+                        let lx = rr * ang.cos();
+                        let ly = rr * ang.sin();
+                        // Rotate around X then Z for true 3D tumbling ring.
+                        let y1 = ly * c_x;
+                        let z1 = ly * s_x;
+                        let rx = lx * c_z - y1 * s_z;
+                        let ry = lx * s_z + y1 * c_z;
+                        let rz = z1;
+                        let persp = fov / (fov + rz);
+                        (
+                            cx + (rx * persp * scale).round() as i32,
+                            cy + (ry * persp * scale).round() as i32,
+                            rz,
+                        )
+                    };
+                    let (x0, y0, z0) = project(a0);
+                    let (x1, y1, _) = project(a1);
+                    let c = if z0 < 0.0 {
+                        if energy > 0.2 && i % 6 == 0 {
+                            ICE
+                        } else {
+                            CYAN
+                        }
+                    } else {
+                        EDGE
+                    };
+                    SetDCPenColor(self.dc, rgb(c));
+                    MoveToEx(self.dc, x0, y0, null_mut());
+                    LineTo(self.dc, x1, y1);
+                }
+            }
+            // Perspective-projected 3D Fibonacci core point sphere reacting to audio energy.
+            let core_r = 78.0 * (1.0 + energy * 0.22 + pulse * 0.04);
+            let golden = std::f32::consts::PI * (3.0 - 5.0f32.sqrt());
+            let (sy, cy_rot) = (t * 1.9).sin_cos();
+            let (sx, cx_rot) = (t * 0.9).sin_cos();
+            for i in 0..96 {
+                let ny = 1.0 - (i as f32 / 95.0) * 2.0;
+                let rad = (1.0 - ny * ny).sqrt();
+                let theta = golden * i as f32;
+                let px0 = theta.cos() * rad * core_r;
+                let py0 = ny * core_r;
+                let pz0 = theta.sin() * rad * core_r;
+                let rx = px0 * cy_rot + pz0 * sy;
+                let rz1 = -px0 * sy + pz0 * cy_rot;
+                let ry = py0 * cx_rot - rz1 * sx;
+                let rz = py0 * sx + rz1 * cx_rot;
+                let persp = fov / (fov + rz);
+                let sxp = cx + (rx * persp * scale).round() as i32;
+                let syp = cy + (ry * persp * scale).round() as i32;
+                let col = if rz < 0.0 {
+                    if energy > 0.15 { ICE } else { CYAN }
+                } else {
+                    0x055068
+                };
+                SetPixelV(self.dc, sxp, syp, rgb(col));
+                if rz < -15.0 {
+                    SetPixelV(self.dc, sxp + 1, syp, rgb(col));
+                }
             }
         }
         self.label(
@@ -310,20 +390,25 @@ impl Canvas {
             CYAN,
             DT_CENTER,
         );
+        let wave_amp = if a.mouth > 0.02 {
+            a.mouth
+        } else if a.busy {
+            0.55
+        } else {
+            0.06
+        };
         for i in -55i32..=55 {
-            let h = if a.busy {
-                (20. * (i as f32 * 0.45 + t * 8.).sin().abs() * (1. - i.abs() as f32 / 56.)) as i32
-                    + 2
+            let env = 1. - i.abs() as f32 / 56.;
+            let osc = (i as f32 * 0.42 + t * if a.mouth > 0.02 { 14. } else { 8. }).sin().abs();
+            let h = (32. * wave_amp * osc * env) as i32 + 2;
+            let bar_col = if a.mouth > 0.35 && h > 16 {
+                ICE
+            } else if a.mouth > 0.02 || a.busy {
+                CYAN
             } else {
-                2
+                EDGE
             };
-            self.line(
-                x + i * 5,
-                740 - h,
-                x + i * 5,
-                740 + h,
-                if a.busy { CYAN } else { EDGE },
-            )
+            self.line(x + i * 5, 740 - h, x + i * 5, 740 + h, bar_col)
         }
     }
     pub unsafe fn draw(&self, a: &App) {

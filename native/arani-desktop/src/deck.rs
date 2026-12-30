@@ -543,7 +543,18 @@ impl Deck {
                 self.load("/routine-panel")
             }
             12 => {
-                self.buttons(&["REFRESH", "COPY", "DIAGNOSTICS", "NETWORK"]);
+                self.buttons(&[
+                    "REFRESH",
+                    "COPY",
+                    "DIAGNOSTICS",
+                    "NETWORK",
+                    "MEMORY",
+                    "SOUL",
+                    "USER",
+                    "SYNC BRAIN",
+                    "SEARCH",
+                    "SAVE MEM",
+                ]);
                 self.load("/brief")
             }
             13 => {
@@ -589,14 +600,14 @@ impl Deck {
                     "FULLSCREEN",
                     "REFRESH",
                     "APPROVALS",
-                    "NETWORK",
-                    "AUTO",
-                    "CHAT",
-                    "AGENT",
-                    "HELP",
+                    "AUDIO DEVS",
+                    "NEXT MIC",
+                    "NEXT SPKR",
+                    "MIC TEST",
+                    "ECHO GUARD",
                     "SETTINGS",
                 ]);
-                self.body("DISPLAY & ROUTING\n\nSwitch the hologram, enter fullscreen or inspect network history.\n\nChoose automatic routing, direct chat or the agent for the next prompt. Approval decisions require confirmation.")
+                self.body(&audio::device_report(a.input_idx, a.output_idx, a.echo_guard))
             }
             _ => {
                 self.buttons(&[]);
@@ -804,7 +815,82 @@ impl Deck {
                     SendMessageW(body, EM_SETSEL, 0, 0);
                 }
                 2 => self.fetch("doctor".into()),
-                _ => self.body(&a.metrics.report()),
+                3 => self.body(&a.metrics.report()),
+                4..=6 => {
+                    let key = ["MEMORY.md", "SOUL.md", "USER.md"][i - 4];
+                    let tx_out = self.channel();
+                    std::thread::spawn(move || {
+                        let out = api::request("codex", None)
+                            .map(|v| {
+                                format!(
+                                    "{key}\n\n{}",
+                                    v["codex"][key].as_str().unwrap_or("(empty)")
+                                )
+                            })
+                            .unwrap_or_else(|e| e);
+                        let _ = tx_out.send(out);
+                    });
+                }
+                7 => {
+                    self.body("Syncing Second Brain vault…");
+                    let tx_out = self.channel();
+                    std::thread::spawn(move || {
+                        let out = api::request("second-brain/sync", Some(json!({})))
+                            .map(|v| format!("Second Brain synced.\n\n{v}"))
+                            .unwrap_or_else(|e| e);
+                        let _ = tx_out.send(out);
+                    });
+                }
+                8 => {
+                    if value.is_empty() {
+                        self.body("Enter a search query below, then click SEARCH.");
+                        return;
+                    }
+                    let q = value.clone();
+                    let tx_out = self.channel();
+                    std::thread::spawn(move || {
+                        let enc: String = q
+                            .bytes()
+                            .flat_map(|b| {
+                                if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' {
+                                    vec![b as char]
+                                } else {
+                                    format!("%{b:02X}").chars().collect()
+                                }
+                            })
+                            .collect();
+                        let out = api::request(&format!("second-brain/search?q={enc}&limit=8"), None)
+                            .map(|v| api::panel_text("search", &v))
+                            .unwrap_or_else(|e| e);
+                        let _ = tx_out.send(out);
+                    });
+                }
+                _ => {
+                    if value.is_empty() {
+                        self.body("Enter a note below to append to MEMORY.md, then click SAVE MEM.");
+                        return;
+                    }
+                    if !ask(self.hwnd, &format!("Append this note to MEMORY.md?\n\n{value}")) {
+                        return;
+                    }
+                    let note = value.clone();
+                    let tx_out = self.channel();
+                    std::thread::spawn(move || {
+                        let res = (|| -> Result<String, String> {
+                            let current = api::request("codex", None)?;
+                            let prev = current["codex"]["MEMORY.md"].as_str().unwrap_or("");
+                            let updated = if prev.trim().is_empty() {
+                                note.clone()
+                            } else {
+                                format!("{}\n- {note}", prev.trim_end())
+                            };
+                            api::request("codex", Some(json!({"kind": "memory", "content": updated})))
+                                .map(|_| format!("Saved to MEMORY.md:\n\n{updated}"))
+                        })();
+                        let _ = tx_out.send(res.unwrap_or_else(|e| e));
+                    });
+                    set(self.item(32), "");
+                }
             },
             13 => match i {
                 0 => {
@@ -945,11 +1031,45 @@ impl Deck {
                     self.body("Gateway refresh requested.")
                 }
                 3 => approvals(),
-                4 => self.body(&a.metrics.report()),
-                5..=7 => {
-                    let _ = tx.send(Command::Mode(["auto", "chat", "agent"][i - 5].into()));
+                4 => self.body(&audio::device_report(a.input_idx, a.output_idx, a.echo_guard)),
+                5 => {
+                    let count = audio::list_input_devices().len().max(1);
+                    a.input_idx = (a.input_idx + 1) % count;
+                    self.body(&audio::device_report(a.input_idx, a.output_idx, a.echo_guard));
                 }
-                8 => self.load("/help"),
+                6 => {
+                    let count = audio::list_output_devices().len().max(1);
+                    a.output_idx = (a.output_idx + 1) % count;
+                    self.body(&audio::device_report(a.input_idx, a.output_idx, a.echo_guard));
+                }
+                7 => {
+                    let ins = audio::list_input_devices();
+                    let dev_id = if ins.is_empty() {
+                        None
+                    } else {
+                        Some((a.input_idx % ins.len()) as u32)
+                    };
+                    let level_tx = a.audio_tx.clone();
+                    let out_tx = self.channel();
+                    self.body("Sampling microphone for 2s… speak now to animate avatar lip-sync.");
+                    std::thread::spawn(move || {
+                        let res = audio::run_mic_test(dev_id, 2000, |lvl| {
+                            let _ = level_tx.send(lvl);
+                        });
+                        let msg = match res {
+                            Ok(peak) => format!(
+                                "Mic test complete.\n\nPeak normalized level: {:.0}%",
+                                peak * 100.0
+                            ),
+                            Err(err) => format!("Mic test failed: {err}"),
+                        };
+                        let _ = out_tx.send(msg);
+                    });
+                }
+                8 => {
+                    a.echo_guard = !a.echo_guard;
+                    self.body(&audio::device_report(a.input_idx, a.output_idx, a.echo_guard));
+                }
                 _ => self.open(17, a),
             },
             _ => {}

@@ -1014,21 +1014,213 @@ async def second_brain_search_api(q: str, limit: int = 8):
     return {"query": q, "hits": search_second_brain(q, limit=limit)}
 
 
+_remote_sessions: dict[str, dict[str, Any]] = {}
+
+
+def _prune_remote_sessions() -> None:
+    import time
+
+    now = time.time()
+    for sid in [k for k, v in _remote_sessions.items() if v["expires_at"] <= now]:
+        _remote_sessions.pop(sid, None)
+
+
+def _private_lan_ip() -> str:
+    import socket
+
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))
+            return str(s.getsockname()[0])
+    except Exception:
+        return "127.0.0.1"
+
+
+def _optional_qr_svg(data: str) -> str | None:
+    try:
+        import io
+        import segno
+        buf = io.BytesIO()
+        segno.make(data, micro=False).save(buf, kind="svg", scale=4, border=1, xmldecl=False)
+        return buf.getvalue().decode("utf-8")
+    except Exception:
+        return None
+
+
+@app.get("/api/v1/remote/sessions")
+async def api_remote_sessions():
+    """List active remote pairing sessions (never exposes tokens)."""
+    import time
+
+    _prune_remote_sessions()
+    now = time.time()
+    return {
+        "sessions": [
+            {
+                "id": s["id"],
+                "label": s["label"],
+                "created_at": s["created_at"],
+                "expires_at": s["expires_at"],
+                "expires_in_seconds": max(0, int(s["expires_at"] - now)),
+            }
+            for s in _remote_sessions.values()
+        ]
+    }
+
+
+@app.post("/api/v1/remote/pair")
+async def api_remote_pair(body: dict[str, Any], raw_request: Request):
+    """Create a time-limited remote HUD pairing session (local-origin guarded)."""
+    import secrets
+    import time
+    from integrations.phone_sync import build_pairing_url
+
+    _check_local_origin(raw_request)
+    _prune_remote_sessions()
+    ttl = max(300, min(int(body.get("ttl_seconds") or 3600), 86400))
+    label = str(body.get("label") or "Mobile device").strip()[:60] or "Mobile device"
+    port = max(1, min(int(body.get("port") or 8768), 65535))
+    import ipaddress
+    import re
+    host = str(body.get("host") or _private_lan_ip()).strip()
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        if not re.fullmatch(r"[A-Za-z0-9.-]{1,253}", host):
+            raise HTTPException(status_code=400, detail="Invalid host for pairing URL.")
+    token = secrets.token_urlsafe(32)
+    sid = secrets.token_hex(8)
+    now = time.time()
+    expires_at = now + ttl
+    _remote_sessions[sid] = {
+        "id": sid,
+        "label": label,
+        "token": token,
+        "created_at": now,
+        "expires_at": expires_at,
+    }
+    url = build_pairing_url(host, port, token, scheme="https")
+    return {
+        "id": sid,
+        "label": label,
+        "pairing_url": url,
+        "expires_at": expires_at,
+        "expires_in_seconds": ttl,
+        "qr_svg": _optional_qr_svg(url),
+    }
+
+
+@app.delete("/api/v1/remote/sessions/{session_id}")
+async def api_remote_revoke(session_id: str, raw_request: Request):
+    """Revoke an active remote pairing session immediately."""
+    _check_local_origin(raw_request)
+    _prune_remote_sessions()
+    if _remote_sessions.pop(session_id, None) is None:
+        raise HTTPException(status_code=404, detail="Session not found.")
+    return {"revoked": True, "id": session_id}
+
+
+@app.get("/api/v1/webcam/status")
+async def api_webcam_status():
+    """Report webcam readiness (fail-closed unless security.allow_webcam is true)."""
+    from importlib.util import find_spec
+
+    cfg = getattr(gateway, "config", None) or {}
+    allowed = bool((cfg.get("security") or {}).get("allow_webcam", False))
+    has_cv2 = find_spec("cv2") is not None
+    return {"available": has_cv2, "allowed": allowed, "enabled": allowed and has_cv2}
+
+
+@app.post("/api/v1/webcam/capture")
+async def api_webcam_capture(body: dict[str, Any], raw_request: Request):
+    """Capture one single webcam frame on explicit consent or allow_webcam=true (never saved to disk)."""
+    _check_local_origin(raw_request)
+    cfg = getattr(gateway, "config", None) or {}
+    allowed = bool((cfg.get("security") or {}).get("allow_webcam", False))
+    consent = bool(body.get("consent", False))
+    if not allowed and not consent:
+        raise HTTPException(
+            status_code=403,
+            detail="Webcam capture disabled. Enable security.allow_webcam: true or pass consent: true.",
+        )
+
+    device_index = max(0, min(int(body.get("device_index") or 0), 8))
+
+    def _grab_one() -> dict[str, Any]:
+        import base64
+        try:
+            import cv2
+        except ImportError as exc:
+            raise RuntimeError("opencv-python (cv2) is not installed.") from exc
+
+        cap = cv2.VideoCapture(device_index)
+        try:
+            if not cap.isOpened():
+                raise RuntimeError("Could not open webcam device.")
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                raise RuntimeError("Failed to read webcam frame.")
+            enc_ok, buf = cv2.imencode(".png", frame)
+            if not enc_ok:
+                raise RuntimeError("Failed to encode webcam frame.")
+            h, w = frame.shape[:2]
+            return {
+                "ok": True,
+                "mime_type": "image/png",
+                "width": int(w),
+                "height": int(h),
+                "image_base64": base64.b64encode(buf.tobytes()).decode("ascii"),
+            }
+        finally:
+            cap.release()
+
+    try:
+        return await asyncio.to_thread(_grab_one)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/v1/system/wifi")
+async def api_wifi_status():
+    """Read Windows Wi-Fi interface state, SSID, and signal strength."""
+    from tools.desktop_actions import wifi_status
+
+    return await asyncio.to_thread(wifi_status)
+
+
+@app.post("/api/v1/system/wifi")
+async def api_wifi_set(body: dict[str, Any], raw_request: Request):
+    """Enable or disable the Windows Wi-Fi adapter (local-origin guarded)."""
+    _check_local_origin(raw_request)
+    from tools.desktop_actions import setting
+
+    desired = str(body.get("state") or "").strip().lower()
+    if desired not in ("on", "off"):
+        raise HTTPException(status_code=400, detail="state must be 'on' or 'off'.")
+    try:
+        after = await asyncio.to_thread(setting, "wifi", desired)
+        return {"ok": True, "state": after}
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.get("/api/v1/speech/status")
 async def api_speech_status():
     from tools.speech import speech_status
-    return speech_status()
+    return speech_status(getattr(gateway, "config", None))
 
 
 @app.post("/api/v1/speech/speak")
 async def api_speech_speak(body: dict[str, Any], raw_request: Request):
     _check_local_origin(raw_request)
     from tools.speech import speak_text
+    raw_rate = body.get("rate")
     res = await asyncio.to_thread(
         speak_text,
         str(body.get("text") or ""),
         play_local=bool(body.get("play_local", False)),
-        rate=int(body.get("rate") or 0),
+        rate=None if raw_rate is None else int(raw_rate),
+        config=getattr(gateway, "config", None),
     )
     if not res.get("success"):
         raise HTTPException(status_code=400, detail=res.get("error", "Speech synthesis failed."))
@@ -1047,12 +1239,165 @@ async def api_speech_transcribe(body: dict[str, Any], raw_request: Request):
             raw = base64.b64decode(str(b64))
         except Exception:
             raise HTTPException(status_code=400, detail="Invalid base64 audio payload.")
-        res = await asyncio.to_thread(transcribe_wav_bytes, raw, language=str(body.get("language") or "en-US"))
+        res = await asyncio.to_thread(
+            transcribe_wav_bytes,
+            raw,
+            language=body.get("language"),
+            config=getattr(gateway, "config", None),
+        )
     else:
         res = await asyncio.to_thread(listen_microphone, timeout_seconds=int(body.get("timeout_seconds") or 6))
     if not res.get("success"):
         raise HTTPException(status_code=400, detail=res.get("error", "Speech transcription failed."))
     return res
+
+
+@app.websocket("/api/v1/speech/stream")
+async def speech_stream_websocket(websocket: WebSocket):
+    """Real-time local speech stream: 16 kHz PCM16 -> EnergyVAD -> STT -> stop/wake/fragment gating."""
+    import base64
+    import hmac
+    from tools.audio_vad import EnergyVAD, SpeechFragments, is_stop
+    from tools.speech import pcm16_to_wav_bytes, speak_text, transcribe_wav_bytes
+    from tools.wake_word import WakeWord
+
+    if websocket.headers.get("origin") and websocket.headers["origin"] not in LOCAL_UI_ORIGINS:
+        await websocket.close(code=1008)
+        return
+    api_token = os.environ.get("ARANI_API_TOKEN", "").strip()
+    if api_token:
+        auth = websocket.headers.get("authorization", "")
+        supplied = (auth[7:].strip() if auth.lower().startswith("bearer ") else "") or websocket.query_params.get("token", "")
+        if not supplied or not hmac.compare_digest(supplied, api_token):
+            await websocket.close(code=1008)
+            return
+
+    await websocket.accept()
+    vad = EnergyVAD(rate=16000)
+    fragments = SpeechFragments()
+    wake = WakeWord()
+    require_wake = websocket.query_params.get("require_wake", "").lower() in {"1", "true", "yes"}
+    wake_param = websocket.query_params.get("wake_word")
+    if wake_param:
+        wake.set_name(wake_param)
+    language = websocket.query_params.get("language") or "en-US"
+
+    await websocket.send_json({
+        "type": "state",
+        "state": "listening",
+        "require_wake": require_wake,
+        "wake_word": wake.name,
+    })
+
+    async def _handle_utterance(pcm: bytes) -> None:
+        await websocket.send_json({"type": "state", "state": "transcribing"})
+        wav = pcm16_to_wav_bytes(pcm, rate=vad.rate)
+        res = await asyncio.to_thread(
+            transcribe_wav_bytes,
+            wav,
+            language=language,
+            config=getattr(gateway, "config", None),
+        )
+        if not res.get("success"):
+            await websocket.send_json({"type": "error", "message": str(res.get("error") or "STT failed")})
+            await websocket.send_json({"type": "state", "state": "listening"})
+            return
+        text = str(res.get("text") or "").strip()
+        if not text:
+            await websocket.send_json({"type": "state", "state": "listening"})
+            return
+        if is_stop(text):
+            await websocket.send_json({"type": "interrupted"})
+            await websocket.send_json({"type": "stop_command", "text": text})
+            await websocket.send_json({"type": "state", "state": "listening"})
+            return
+        stitched = fragments(text)
+        if not stitched:
+            await websocket.send_json({"type": "partial", "text": fragments.pending})
+            await websocket.send_json({"type": "state", "state": "listening"})
+            return
+        wake_triggered = False
+        out_text = stitched
+        if require_wake:
+            rest = wake.match_rest(stitched)
+            if rest is None:
+                await websocket.send_json({"type": "ignored", "reason": "no_wake_word", "text": stitched})
+                await websocket.send_json({"type": "state", "state": "listening"})
+                return
+            wake_triggered = True
+            out_text = rest
+        await websocket.send_json({
+            "type": "transcript",
+            "text": out_text,
+            "backend": res.get("backend"),
+            "wake_triggered": wake_triggered,
+        })
+        await websocket.send_json({"type": "state", "state": "listening"})
+
+    try:
+        while True:
+            msg = await websocket.receive_json()
+            mtype = str(msg.get("type") or "")
+            if mtype == "stop":
+                for ev in vad.flush():
+                    if ev.kind == "end" and ev.pcm:
+                        await _handle_utterance(ev.pcm)
+                break
+            if mtype == "config":
+                if "require_wake" in msg:
+                    require_wake = bool(msg["require_wake"])
+                if "language" in msg and msg["language"]:
+                    language = str(msg["language"])[:16]
+                if "wake_word" in msg:
+                    if not wake.set_name(msg["wake_word"]):
+                        await websocket.send_json({"type": "error", "message": "Invalid wake word."})
+                        continue
+                await websocket.send_json({
+                    "type": "state",
+                    "state": "listening",
+                    "require_wake": require_wake,
+                    "wake_word": wake.name,
+                })
+            elif mtype == "audio" and msg.get("data"):
+                try:
+                    pcm = base64.b64decode(msg["data"])
+                except Exception:
+                    continue
+                if len(pcm) > 256_000:
+                    continue
+                for ev in vad.feed(pcm):
+                    if ev.kind == "start":
+                        await websocket.send_json({"type": "state", "state": "speech"})
+                    elif ev.kind == "end" and ev.pcm:
+                        await _handle_utterance(ev.pcm)
+            elif mtype == "flush":
+                for ev in vad.flush():
+                    if ev.kind == "end" and ev.pcm:
+                        await _handle_utterance(ev.pcm)
+            elif mtype == "speak" and msg.get("text"):
+                await websocket.send_json({"type": "state", "state": "speaking"})
+                res = await asyncio.to_thread(
+                    speak_text,
+                    str(msg["text"]),
+                    play_local=False,
+                    config=getattr(gateway, "config", None),
+                )
+                if res.get("success") and res.get("audio_base64"):
+                    await websocket.send_json({
+                        "type": "audio",
+                        "data": res["audio_base64"],
+                        "mime_type": res.get("mime_type", "audio/wav"),
+                    })
+                else:
+                    await websocket.send_json({"type": "error", "message": str(res.get("error") or "TTS failed")})
+                await websocket.send_json({"type": "state", "state": "listening"})
+    except WebSocketDisconnect:
+        pass
+    finally:
+        try:
+            await websocket.close()
+        except Exception:
+            pass
 
 
 def _knowledge_store():
@@ -1428,6 +1773,326 @@ async def get_tunnels_status():
 @app.get("/api/v1/ws/schema")
 async def get_websocket_schema():
     return ws_json_schema()
+
+
+@app.get("/api/v1/live/status")
+async def api_live_status():
+    """Report Gemini Live full-duplex voice readiness (never exposes keys)."""
+    from core.env_setup import load_local_env
+    from tools.live_session import live_voice_status
+
+    load_local_env(ARANI_ROOT)
+    return live_voice_status(getattr(gateway, "config", None))
+
+
+@app.websocket("/api/v1/live/ws")
+async def live_voice_websocket(websocket: WebSocket):
+    """Full-duplex Gemini Live PCM audio bridge (16 kHz in -> 24 kHz out) with barge-in."""
+    import base64
+    import hmac
+    import os
+    from core.env_setup import load_local_env
+    from tools.live_session import LIVE_IN_RATE, LiveSession, live_voice_status
+
+    if websocket.headers.get("origin") and websocket.headers["origin"] not in LOCAL_UI_ORIGINS:
+        await websocket.close(code=1008)
+        return
+    api_token = os.environ.get("ARANI_API_TOKEN", "").strip()
+    if api_token:
+        auth = websocket.headers.get("authorization", "")
+        supplied = (auth[7:].strip() if auth.lower().startswith("bearer ") else "") or websocket.query_params.get("token", "")
+        if not supplied or not hmac.compare_digest(supplied, api_token):
+            await websocket.close(code=1008)
+            return
+
+    await websocket.accept()
+    load_local_env(ARANI_ROOT)
+    status = live_voice_status(getattr(gateway, "config", None))
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip() or os.environ.get("GOOGLE_API_KEY", "").strip()
+    events_out: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+
+    live = LiveSession(
+        emit=events_out.put_nowait,
+        allow_network=status["allow_network"],
+        api_key=api_key,
+        model=status["model"],
+        voice=status["voice"],
+    )
+
+    async def _flush_emitted() -> None:
+        while not events_out.empty():
+            await websocket.send_json(events_out.get_nowait())
+
+    preflight = live.start()
+    await _flush_emitted()
+    if not preflight.get("ok"):
+        await websocket.close(code=1011)
+        return
+
+    try:
+        from google import genai
+        from google.genai import types
+    except ImportError:
+        await websocket.send_json({"type": "error", "message": "google-genai is not installed."})
+        await websocket.close(code=1011)
+        return
+
+    live_config = types.LiveConnectConfig(
+        response_modalities=["AUDIO"],
+        speech_config=types.SpeechConfig(
+            voice_config=types.VoiceConfig(
+                prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=live.voice)
+            )
+        ),
+        input_audio_transcription=types.AudioTranscriptionConfig(),
+        output_audio_transcription=types.AudioTranscriptionConfig(),
+        system_instruction=(
+            "You are Arani, a concise, helpful local-first AI assistant in a live voice conversation. "
+            "Keep spoken replies short, clear, and natural."
+        ),
+    )
+
+    try:
+        client = genai.Client(api_key=api_key, http_options={"api_version": "v1alpha"})
+        async with client.aio.live.connect(model=live.model, config=live_config) as session:
+            live._set_state("listening")
+            await _flush_emitted()
+
+            async def _pump_upstream() -> None:
+                while True:
+                    msg = await websocket.receive_json()
+                    mtype = str(msg.get("type") or "")
+                    if mtype == "stop":
+                        break
+                    if mtype == "audio" and msg.get("data"):
+                        pcm = base64.b64decode(msg["data"])
+                        if len(pcm) > 256_000:
+                            continue
+                        await session.send_realtime_input(
+                            audio=types.Blob(data=pcm, mime_type=f"audio/pcm;rate={LIVE_IN_RATE}")
+                        )
+                    elif mtype == "text" and msg.get("text"):
+                        await session.send_realtime_input(text=str(msg["text"])[:2000])
+                    elif mtype == "end_turn":
+                        await session.send_realtime_input(audio_stream_end=True)
+
+            async def _pump_downstream() -> None:
+                async for resp in session.receive():
+                    upd = getattr(resp, "session_resumption_update", None)
+                    if upd is not None and getattr(upd, "resumable", False) and getattr(upd, "new_handle", None):
+                        live.handle_server_event(
+                            {"sessionResumptionUpdate": {"resumable": True, "newHandle": upd.new_handle}}
+                        )
+                    sc = getattr(resp, "server_content", None)
+                    if sc is None:
+                        continue
+                    in_tr = getattr(sc, "input_transcription", None)
+                    if in_tr and getattr(in_tr, "text", None):
+                        await websocket.send_json({"type": "transcript", "role": "user", "text": in_tr.text})
+                    out_tr = getattr(sc, "output_transcription", None)
+                    if out_tr and getattr(out_tr, "text", None):
+                        await websocket.send_json({"type": "transcript", "role": "assistant", "text": out_tr.text})
+                    mt = getattr(sc, "model_turn", None)
+                    if mt and getattr(mt, "parts", None):
+                        for part in mt.parts:
+                            inline = getattr(part, "inline_data", None)
+                            if inline and getattr(inline, "data", None):
+                                live._set_state("speaking")
+                                await _flush_emitted()
+                                await websocket.send_json({
+                                    "type": "audio",
+                                    "data": base64.b64encode(inline.data).decode("ascii"),
+                                    "rate": 24000,
+                                })
+                    ev_payload: dict[str, Any] = {}
+                    if getattr(sc, "interrupted", False):
+                        ev_payload["interrupted"] = True
+                    if getattr(sc, "turn_complete", False):
+                        ev_payload["turnComplete"] = True
+                    if ev_payload:
+                        live.handle_server_event({"serverContent": ev_payload})
+                        await _flush_emitted()
+
+            tasks = [asyncio.create_task(_pump_upstream()), asyncio.create_task(_pump_downstream())]
+            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for p in pending:
+                p.cancel()
+            for d in done:
+                exc = d.exception()
+                if exc and not isinstance(exc, WebSocketDisconnect):
+                    raise exc
+    except WebSocketDisconnect:
+        pass
+    except Exception as exc:
+        msg = str(exc)
+        if "402" in msg or "RESOURCE_EXHAUSTED" in msg or "quota" in msg.lower():
+            msg = "Gemini quota/credits exhausted. Check billing or key in Google AI Studio."
+        try:
+            await websocket.send_json({"type": "error", "message": msg[:280]})
+        except Exception:
+            pass
+    finally:
+        live.stop()
+        try:
+            await _flush_emitted()
+        except Exception:
+            pass
+        try:
+            await websocket.close()
+        except Exception:
+            pass
+
+
+@app.get("/api/v1/personaplex/status")
+async def api_personaplex_status():
+    """Report NVIDIA PersonaPlex endpoint readiness (never exposes API keys)."""
+    from core.env_setup import load_local_env
+    from tools.personaplex import personaplex_status
+
+    load_local_env(ARANI_ROOT)
+    return personaplex_status(getattr(gateway, "config", None))
+
+
+@app.websocket("/api/v1/personaplex/ws")
+async def personaplex_websocket(websocket: WebSocket):
+    """Bridge browser WebSocket clients to a configured NVIDIA PersonaPlex `moshi.server`."""
+    import base64
+    import hmac
+    import ssl
+    from core.env_setup import load_local_env
+    from tools.personaplex import (
+        MSG_AUDIO,
+        MSG_HANDSHAKE,
+        MSG_TEXT,
+        build_personaplex_ws_url,
+        decode_frame,
+        encode_frame,
+        personaplex_status,
+    )
+
+    if websocket.headers.get("origin") and websocket.headers["origin"] not in LOCAL_UI_ORIGINS:
+        await websocket.close(code=1008)
+        return
+    api_token = os.environ.get("ARANI_API_TOKEN", "").strip()
+    if api_token:
+        auth = websocket.headers.get("authorization", "")
+        supplied = (auth[7:].strip() if auth.lower().startswith("bearer ") else "") or websocket.query_params.get("token", "")
+        if not supplied or not hmac.compare_digest(supplied, api_token):
+            await websocket.close(code=1008)
+            return
+
+    await websocket.accept()
+    load_local_env(ARANI_ROOT)
+    status = personaplex_status(getattr(gateway, "config", None))
+    if not status["allow_network"]:
+        await websocket.send_json({
+            "type": "error",
+            "reason": "network",
+            "message": "PersonaPlex requires security.allow_network: true.",
+        })
+        await websocket.close(code=1011)
+        return
+    if not status["configured"]:
+        await websocket.send_json({
+            "type": "error",
+            "reason": "url",
+            "message": "No PersonaPlex server configured. Set PERSONAPLEX_URL (e.g. http://host:8998).",
+        })
+        await websocket.close(code=1011)
+        return
+
+    voice_prompt = websocket.query_params.get("voice_prompt") or status["voice_prompt"]
+    text_prompt = websocket.query_params.get("text_prompt") or status["text_prompt"]
+    api_key = os.environ.get("PERSONAPLEX_API_KEY", "").strip() or None
+    try:
+        upstream_url = build_personaplex_ws_url(
+            status["url"],
+            voice_prompt=voice_prompt,
+            text_prompt=text_prompt,
+            api_key=api_key,
+        )
+    except ValueError as exc:
+        await websocket.send_json({"type": "error", "reason": "url", "message": str(exc)})
+        await websocket.close(code=1011)
+        return
+
+    try:
+        import websockets
+    except ImportError:
+        await websocket.send_json({"type": "error", "message": "websockets package is not installed."})
+        await websocket.close(code=1011)
+        return
+
+    ssl_ctx = None
+    if upstream_url.startswith("wss://") and not status["verify_tls"]:
+        ssl_ctx = ssl.create_default_context()
+        ssl_ctx.check_hostname = False
+        ssl_ctx.verify_mode = ssl.CERT_NONE
+
+    await websocket.send_json({"type": "state", "state": "connecting"})
+    try:
+        async with websockets.connect(upstream_url, ssl=ssl_ctx, max_size=4 * 1024 * 1024) as upstream:
+            async def _pump_up() -> None:
+                while True:
+                    msg = await websocket.receive_json()
+                    mtype = str(msg.get("type") or "")
+                    if mtype == "stop":
+                        break
+                    if mtype == "audio" and msg.get("data"):
+                        payload = base64.b64decode(msg["data"])
+                        if len(payload) <= 256_000:
+                            await upstream.send(encode_frame(MSG_AUDIO, payload))
+
+            async def _pump_down() -> None:
+                async for raw in upstream:
+                    if not isinstance(raw, (bytes, bytearray)):
+                        continue
+                    decoded = decode_frame(raw)
+                    if decoded is None:
+                        continue
+                    kind, payload = decoded
+                    if kind == MSG_HANDSHAKE:
+                        await websocket.send_json({"type": "state", "state": "listening"})
+                    elif kind == MSG_AUDIO and payload:
+                        await websocket.send_json({
+                            "type": "audio",
+                            "codec": "opus",
+                            "data": base64.b64encode(payload).decode("ascii"),
+                            "rate": 24000,
+                        })
+                    elif kind == MSG_TEXT and payload:
+                        text = payload.decode("utf-8", errors="replace")
+                        if text:
+                            await websocket.send_json({
+                                "type": "transcript",
+                                "role": "assistant",
+                                "text": text,
+                            })
+
+            tasks = [asyncio.create_task(_pump_up()), asyncio.create_task(_pump_down())]
+            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for p in pending:
+                p.cancel()
+            for d in done:
+                exc = d.exception()
+                if exc and not isinstance(exc, WebSocketDisconnect):
+                    raise exc
+    except WebSocketDisconnect:
+        pass
+    except Exception as exc:
+        try:
+            await websocket.send_json({"type": "error", "message": f"PersonaPlex error: {str(exc)[:220]}"})
+        except Exception:
+            pass
+    finally:
+        try:
+            await websocket.send_json({"type": "state", "state": "closed"})
+        except Exception:
+            pass
+        try:
+            await websocket.close()
+        except Exception:
+            pass
 
 
 @app.websocket("/api/v1/ws")

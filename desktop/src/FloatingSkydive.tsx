@@ -1,6 +1,19 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Camera, Check, Mic, MicOff, Send, Sparkles, Volume2, VolumeX, X } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { Camera, Check, Mic, MicOff, Send, Sparkles, Video, VideoOff, Volume2, VolumeX, X } from 'lucide-react'
 import { API_BASE, getErrorMessage, type AraniApproval } from './api'
+
+function floatToPcm16Base64(input: Float32Array): string {
+  const buffer = new ArrayBuffer(input.length * 2)
+  const view = new DataView(buffer)
+  for (let i = 0; i < input.length; i++) {
+    const s = Math.max(-1, Math.min(1, input[i]))
+    view.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true)
+  }
+  const bytes = new Uint8Array(buffer)
+  let bin = ''
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i])
+  return btoa(bin)
+}
 
 export default function FloatingSkydive({
   open,
@@ -36,6 +49,58 @@ export default function FloatingSkydive({
   const [capturing, setCapturing] = useState(false)
   const lastSpokenRef = useRef<string | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  const [streamState, setStreamState] = useState<'idle' | 'listening' | 'speech' | 'transcribing'>('idle')
+  const [requireWake, setRequireWake] = useState(false)
+  const wsRef = useRef<WebSocket | null>(null)
+  const micStreamRef = useRef<MediaStream | null>(null)
+  const audioCtxRef = useRef<AudioContext | null>(null)
+  const procRef = useRef<ScriptProcessorNode | null>(null)
+  const [webcamOn, setWebcamOn] = useState(false)
+  const webcamStreamRef = useRef<MediaStream | null>(null)
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+
+  const stopWebcam = useCallback(() => {
+    webcamStreamRef.current?.getTracks().forEach((t) => t.stop())
+    webcamStreamRef.current = null
+    if (videoRef.current) videoRef.current.srcObject = null
+    setWebcamOn(false)
+  }, [])
+
+  useEffect(() => stopWebcam, [stopWebcam])
+
+  // Global Push-to-Talk toggle (Alt+M) while Skydive is open.
+  const listenRef = useRef<() => void>(() => undefined)
+  useEffect(() => {
+    if (!open) return
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.altKey && ev.key.toLowerCase() === 'm' && !ev.repeat) {
+        ev.preventDefault()
+        listenRef.current()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open])
+
+  const stopStream = useCallback(() => {
+    try {
+      wsRef.current?.send(JSON.stringify({ type: 'stop' }))
+    } catch {
+      // socket may already be closed
+    }
+    wsRef.current?.close()
+    wsRef.current = null
+    procRef.current?.disconnect()
+    procRef.current = null
+    micStreamRef.current?.getTracks().forEach((t) => t.stop())
+    micStreamRef.current = null
+    void audioCtxRef.current?.close().catch(() => undefined)
+    audioCtxRef.current = null
+    setListening(false)
+    setStreamState('idle')
+  }, [])
+
+  useEffect(() => stopStream, [stopStream])
 
   useEffect(() => {
     if (!open || !voiceOutput || !lastAssistantReply || lastAssistantReply === lastSpokenRef.current) {
@@ -62,12 +127,81 @@ export default function FloatingSkydive({
     }
   }, [open, voiceOutput, lastAssistantReply])
 
+  useEffect(() => {
+    listenRef.current = () => {
+      if (!sending) void listenWithArani()
+    }
+  })
+
   if (!open) return null
 
   async function listenWithArani() {
-    if (listening) return
-    setListening(true)
+    if (listening) {
+      stopStream()
+      return
+    }
     setSpeechError(null)
+    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia && typeof WebSocket !== 'undefined') {
+      setListening(true)
+      setStreamState('listening')
+      try {
+        const mic = await navigator.mediaDevices.getUserMedia({
+          audio: { sampleRate: 16000, channelCount: 1, echoCancellation: true, noiseSuppression: true },
+        })
+        micStreamRef.current = mic
+        const ctx = new AudioContext({ sampleRate: 16000 })
+        audioCtxRef.current = ctx
+        const wsBase = API_BASE.replace(/^http/, 'ws').replace(/\/api\/v1$/, '')
+        const ws = new WebSocket(`${wsBase}/api/v1/speech/stream?require_wake=${requireWake ? '1' : '0'}`)
+        wsRef.current = ws
+
+        ws.onmessage = (event) => {
+          try {
+            const msg = JSON.parse(String(event.data)) as {
+              type?: string
+              state?: 'listening' | 'speech' | 'transcribing' | 'speaking'
+              text?: string
+              message?: string
+            }
+            if (msg.type === 'state' && msg.state && msg.state !== 'speaking') {
+              setStreamState(msg.state)
+            } else if (msg.type === 'transcript' && msg.text) {
+              const t = msg.text.trim()
+              if (t) setInput((prev) => (prev ? `${prev} ${t}` : t))
+            } else if (msg.type === 'interrupted' || msg.type === 'stop_command') {
+              audioRef.current?.pause()
+            } else if (msg.type === 'error' && msg.message) {
+              setSpeechError(msg.message)
+            }
+          } catch {
+            // ignore malformed frame
+          }
+        }
+        ws.onerror = () => {
+          setSpeechError('Speech stream connection failed.')
+          stopStream()
+        }
+        ws.onclose = () => {
+          if (wsRef.current === ws) stopStream()
+        }
+
+        const source = ctx.createMediaStreamSource(mic)
+        const processor = ctx.createScriptProcessor(2048, 1, 1)
+        procRef.current = processor
+        processor.onaudioprocess = (ev) => {
+          if (ws.readyState !== WebSocket.OPEN) return
+          const chunk = ev.inputBuffer.getChannelData(0)
+          ws.send(JSON.stringify({ type: 'audio', data: floatToPcm16Base64(chunk) }))
+        }
+        source.connect(processor)
+        processor.connect(ctx.destination)
+        return
+      } catch {
+        stopStream()
+      }
+    }
+
+    setListening(true)
     try {
       const res = await fetch(`${API_BASE}/speech/transcribe`, {
         method: 'POST',
@@ -88,6 +222,46 @@ export default function FloatingSkydive({
     } finally {
       setListening(false)
     }
+  }
+
+  async function toggleWebcam() {
+    if (webcamOn) {
+      stopWebcam()
+      return
+    }
+    setSpeechError(null)
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setSpeechError('Webcam API unavailable in this browser.')
+      return
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false })
+      webcamStreamRef.current = stream
+      setWebcamOn(true)
+      requestAnimationFrame(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream
+          void videoRef.current.play().catch(() => undefined)
+        }
+      })
+    } catch (err) {
+      setSpeechError(getErrorMessage(err))
+    }
+  }
+
+  function snapWebcamFrame() {
+    const video = videoRef.current
+    if (!video || !video.videoWidth || !video.videoHeight) return
+    const c = document.createElement('canvas')
+    c.width = video.videoWidth
+    c.height = video.videoHeight
+    const ctx = c.getContext('2d')
+    if (!ctx) return
+    ctx.drawImage(video, 0, 0, c.width, c.height)
+    setScreenPreview({ image: c.toDataURL('image/png'), windowTitle: 'Webcam snapshot' })
+    setStrokes([])
+    setMarkHint('')
+    stopWebcam()
   }
 
   async function captureScreen() {
@@ -194,12 +368,35 @@ export default function FloatingSkydive({
         <div className="skydive-header-actions">
           <button
             type="button"
+            className="skydive-clear-btn"
+            onClick={() => {
+              const next = !requireWake
+              setRequireWake(next)
+              if (wsRef.current?.readyState === WebSocket.OPEN) {
+                wsRef.current.send(JSON.stringify({ type: 'config', require_wake: next }))
+              }
+            }}
+            title={requireWake ? 'Wake word required (Hey Arani)' : 'Always listen while mic is on'}
+          >
+            {requireWake ? 'Wake: On' : 'Wake: Off'}
+          </button>
+          <button
+            type="button"
             className="icon-button"
             onClick={() => setVoiceOutput((v) => !v)}
             title={voiceOutput ? 'Mute Arani voice output' : 'Enable Arani voice output'}
             aria-label={voiceOutput ? 'Mute Arani voice output' : 'Enable Arani voice output'}
           >
             {voiceOutput ? <Volume2 size={14} /> : <VolumeX size={14} />}
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={() => void toggleWebcam()}
+            title={webcamOn ? 'Stop webcam preview' : 'Open webcam snapshot preview'}
+            aria-label={webcamOn ? 'Stop webcam' : 'Open webcam'}
+          >
+            {webcamOn ? <VideoOff size={14} /> : <Video size={14} />}
           </button>
           <button
             type="button"
@@ -211,11 +408,33 @@ export default function FloatingSkydive({
           >
             <Camera size={14} />
           </button>
-          <button type="button" className="icon-button" onClick={onClose} aria-label="Close Skydive">
+          <button
+            type="button"
+            className="icon-button"
+            onClick={() => {
+              stopStream()
+              stopWebcam()
+              onClose()
+            }}
+            aria-label="Close Skydive"
+          >
             <X size={14} />
           </button>
         </div>
       </div>
+
+      {webcamOn && (
+        <div className="skydive-preview">
+          <div className="skydive-preview-meta">
+            <span className="micro-label">WEBCAM LIVE</span>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button type="button" className="skydive-clear-btn" onClick={snapWebcamFrame}>Snap</button>
+              <button type="button" className="skydive-clear-btn" onClick={stopWebcam}>Stop</button>
+            </div>
+          </div>
+          <video ref={videoRef} muted playsInline style={{ width: '100%', borderRadius: 6 }} />
+        </div>
+      )}
 
       {screenPreview && (
         <div className="skydive-preview">
@@ -296,7 +515,17 @@ export default function FloatingSkydive({
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder={listening ? 'Arani is listening…' : 'Ask or steer desktop…'}
+          placeholder={
+            streamState === 'speech'
+              ? 'Hearing speech…'
+              : streamState === 'transcribing'
+                ? 'Transcribing…'
+                : listening
+                  ? requireWake
+                    ? 'Say "Hey Arani"…'
+                    : 'Arani is listening…'
+                  : 'Ask or steer desktop…'
+          }
           aria-label="Skydive prompt"
           disabled={sending}
         />
@@ -304,9 +533,9 @@ export default function FloatingSkydive({
           type="button"
           className={`icon-button skydive-mic${listening ? ' is-listening' : ''}`}
           onClick={() => void listenWithArani()}
-          disabled={listening || sending}
-          aria-label={listening ? 'Listening' : 'Speak to Arani'}
-          title="Speak to Arani (local STT)"
+          disabled={sending}
+          aria-label={listening ? 'Stop listening' : 'Speak to Arani'}
+          title={listening ? 'Stop continuous listening (Alt+M)' : 'Start continuous local speech stream (Alt+M)'}
         >
           {listening ? <MicOff size={15} /> : <Mic size={15} />}
         </button>

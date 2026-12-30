@@ -50,6 +50,7 @@ security:
   web_research_enabled: true
   allow_workspace_only: true
   allow_network: true
+  allow_webcam: false
   require_approval_for_installation: true
   require_approval_for_deletion: true
   require_approval_for_system_commands: true
@@ -164,3 +165,9 @@ second_brain:
 briefing:
   enabled: true
   day_starts_hour: 4
+
+speech:
+  stt_backend: "auto"   # auto | faster_whisper | windows_system_speech | none
+  tts_backend: "auto"   # auto | windows_system_speech | none
+  language: "en-US"
+  rate: 0
