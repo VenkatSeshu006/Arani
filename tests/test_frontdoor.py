@@ -330,11 +330,38 @@ def test_outer_request_takes_priority_over_embedded_commands(tmp_path):
         "Don't open Chrome, just explain what it does",
         "Explain how web search works",
         "Explain why git status failed",
+        "What is the difference between a daily reminder and a timer?",
     ):
         result = handle_message(prompt, "api", hub=hub)
         assert result["lane"] == 6, prompt
         assert result["answer"] == llm.reply
-    assert len(llm.calls) == 5
+    assert len(llm.calls) == 6
+
+
+def test_mixed_instruction_classified_once_without_shortcuts(tmp_path, monkeypatch):
+    prompt = "Don't search for the latest news, check my workspace instead"
+    llm = _ChatSpyLLM('{"lane":"task"}')
+    hub = _hub(tmp_path, llm=llm)
+    calls = []
+
+    def capture(text, **kwargs):
+        calls.append((text, kwargs["mode"]))
+        return {"intent": "TASK", "status": "completed"}
+
+    monkeypatch.setattr(hub, "handle_request", capture)
+    assert handle_message(prompt, "api", hub=hub)["lane"] == 7
+    assert calls == [(prompt, "agent")]
+    assert [call["prompt"] for call in llm.calls] == [prompt]
+
+    for reply in ('{"lane":"web_search","query":"news"}', "invalid"):
+        llm.reply = reply
+        result = handle_message(prompt, "api", hub=hub)
+        assert result["intent"] == "CLARIFY"
+    llm.reply = '{"intent":"TASK","feature":"web_research"}'
+    hub.intent_router.llm = llm
+    result = handle_message(prompt, "api", hub=hub, task_handler=capture)
+    assert result["intent"] == "CLARIFY"
+    assert len(calls) == 1
 
 
 def test_workspace_work_reaches_agent_intact(tmp_path, monkeypatch):
@@ -348,6 +375,9 @@ def test_workspace_work_reaches_agent_intact(tmp_path, monkeypatch):
     monkeypatch.setattr(hub, "handle_request", capture)
     for prompt in (
         "Review the latest changes in my repo",
+        "Don't search the web, just review the latest changes in my repo",
+        "Write a Python script that prints 'remind me tomorrow'",
+        "Fix the bug in router.py that breaks the phrase 'create a plugin'",
         "Search for TODO in my repo",
         "Search for TODO in app.py",
         "Build a news dashboard",

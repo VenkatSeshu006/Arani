@@ -1,6 +1,6 @@
 # Third-party notices
 
-The root MIT license applies to original Arani code. Bundled components retain their own licenses.
+The root Apache-2.0 license applies to original Arani code. Bundled components retain their own licenses.
 
 - The Cloudflare plugin includes its [Apache 2.0 license](plugins/cloudflare/LICENSE).
 - The Ponytail skill includes its [MIT license](skills/library/ponytail/LICENSE).

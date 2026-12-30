@@ -134,7 +134,8 @@ pub enum Event {
     Current(Option<String>),
     Tasks(Vec<String>),
     Status(String),
-    Done(String),
+    Restored(String, Option<(String, String)>),
+    Done(String, String),
     Error(String, bool),
 }
 pub(super) fn answer(v: &Value) -> String {
@@ -253,6 +254,16 @@ fn approvals(
     Ok(())
 }
 
+// The last saved task is polled normally so an unfinished reply arrives once.
+fn restored(task: &Value, include_reply: bool) -> Event {
+    let prompt = task["prompt"].as_str().unwrap_or_default().to_owned();
+    let reply = include_reply.then(|| (
+        task["status"].as_str().unwrap_or_default().to_owned(),
+        answer(task),
+    ));
+    Event::Restored(prompt, reply)
+}
+
 fn restore(path: &std::path::Path) -> (String, Vec<String>) {
     let saved = std::fs::read_to_string(path).unwrap_or_default();
     let mut ids = saved
@@ -276,6 +287,7 @@ pub fn worker(rx: Receiver<Command>, tx: Sender<Event>) {
     let (conversation, mut history) = restore(&path);
     let mut active = history.last().cloned();
     let mut restoring = !history.is_empty();
+    let mut restore_prompt = restoring;
     let mut shown = std::collections::HashSet::new();
     let mut wait = 0;
     let mode = "auto".to_string();
@@ -289,13 +301,11 @@ pub fn worker(rx: Receiver<Command>, tx: Sender<Event>) {
             if restoring {
                 request("health", None)?;
                 for id in history.iter().rev().skip(1).rev() {
-                    if let Ok(task) = request(&format!("tasks/{id}"), None) {
-                        let _ = tx.send(Event::Notice(format!(
-                            "YOU\n{}\n\nARANI\n{}",
-                            task["prompt"].as_str().unwrap_or(""),
-                            answer(&task)
-                        )));
-                    }
+                    let event = match request(&format!("tasks/{id}"), None) {
+                        Ok(task) => restored(&task, true),
+                        Err(reason) => Event::Notice(format!("Could not restore task {id}: {reason}")),
+                    };
+                    let _ = tx.send(event);
                 }
                 restoring = false;
             }
@@ -396,7 +406,9 @@ pub fn worker(rx: Receiver<Command>, tx: Sender<Event>) {
                 let v = match request(&format!("tasks/{id}"), None) {
                     Err(e) if e == "Gateway HTTP 404" => {
                         active = None;
+                        restore_prompt = false;
                         let _ = tx.send(Event::Done(
+                            "failed".into(),
                             "Task no longer available. Check history before resubmitting.".into(),
                         ));
                         return Ok(());
@@ -404,6 +416,10 @@ pub fn worker(rx: Receiver<Command>, tx: Sender<Event>) {
                     other => other?,
                 };
                 let state = v["status"].as_str().ok_or("Missing task state")?;
+                if restore_prompt {
+                    let _ = tx.send(restored(&v, false));
+                    restore_prompt = false;
+                }
                 if ongoing(state) {
                     let _ = tx.send(Event::Current(active.clone()));
                     if state == "awaiting_approval" {
@@ -413,12 +429,7 @@ pub fn worker(rx: Receiver<Command>, tx: Sender<Event>) {
                     return Ok(());
                 }
                 active = None;
-                let _ = tx.send(Event::Done(format!(
-                    "{}  /  {}\n{}",
-                    state.to_uppercase(),
-                    v["prompt"].as_str().unwrap_or(""),
-                    answer(&v)
-                )));
+                let _ = tx.send(Event::Done(state.into(), answer(&v)));
             }
             let h = request("health", None)?;
             if !h["model_initialized"].is_boolean() {
@@ -480,6 +491,14 @@ mod tests {
         let report = panel_text("report", &t);
         assert!(report.contains("Request") && report.contains("Answer") && report.contains("tool"));
         assert!(!report.contains("internal"));
+    }
+    #[test]
+    fn restoration_leaves_the_last_reply_to_polling() {
+        let task = json!({"prompt":"one\ntwo","status":"completed","result":"answer"});
+        assert!(matches!(restored(&task, true),
+            Event::Restored(p, Some((s, a))) if p == "one\ntwo" && s == "completed" && a == "answer"));
+        assert!(matches!(restored(&task, false),
+            Event::Restored(p, None) if p == "one\ntwo"));
     }
     #[test]
     fn approval_is_pending() {

@@ -1,6 +1,6 @@
 # Arani
 
-[MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+[Apache-2.0 license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 This public source snapshot excludes personal memory, local logs, prospect data and private Office templates. Use a fresh virtual environment and review the configuration before enabling network access.
 

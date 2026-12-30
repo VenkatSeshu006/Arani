@@ -340,6 +340,25 @@ def test_inline_design_is_not_executed_as_a_tool(tmp_path):
     assert not executed
 
 
+def test_local_review_excludes_search_tools(tmp_path):
+    registry = ToolRegistry()
+    for name in ("read_file", "search_codebase", "web_search", "fetch_webpage", "search_news",
+                 "research_topic", "research_topic_ai"):
+        registry.register(name=name, description=name, function=lambda: None)
+
+    class Reviewer:
+        model_id = "qwen-3b"
+
+        def chat(self, *, tools, **kwargs):
+            self.offered = {tool["name"] for tool in tools}
+            return "Ready to review."
+
+    llm = Reviewer()
+    runtime = PiAgentRuntime(llm=llm, arani_root=tmp_path, registry=registry)
+    runtime.run("Don't search the web, just review the latest changes in my repo")
+    assert llm.offered == {"read_file", "search_codebase"}
+
+
 def test_small_model_research_filters_irrelevant_tools(tmp_path):
     registry = ToolRegistry()
     for name in ("web_search", "manage_scheduled_task", "write_file"):

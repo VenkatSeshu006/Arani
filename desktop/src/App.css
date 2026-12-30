@@ -1331,6 +1331,7 @@ body.compact .rail-card {
   gap: 4px;
   max-height: 320px;
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .command-result {
@@ -1411,6 +1412,7 @@ body.compact .rail-card {
 .skydive-reply {
   max-height: 180px;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   padding: 10px 12px;
   border-radius: 14px;
   background: var(--bg-elevated);
@@ -1484,6 +1486,7 @@ body.compact .rail-card {
   align-self: start;
   max-height: calc(100vh - 32px);
   overflow-y: auto;
+  scrollbar-gutter: stable;
   background: var(--bg-surface);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
@@ -1766,6 +1769,7 @@ body.compact .rail-card {
   width: min(920px, 100%);
   max-height: 88vh;
   overflow: auto;
+  scrollbar-gutter: stable;
   background: var(--bg-surface);
   border: 2px solid var(--accent-primary);
   border-radius: 22px;
@@ -2145,6 +2149,7 @@ body.compact .rail-card {
 .chat-dock-body {
   flex: 1;
   overflow: auto;
+  scrollbar-gutter: stable;
   padding: 12px;
 }
 
@@ -2204,6 +2209,7 @@ body.compact .rail-card {
 .console-modal-list {
   max-height: 60vh;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   padding-right: 4px;
 }
 

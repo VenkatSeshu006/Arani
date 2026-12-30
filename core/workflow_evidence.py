@@ -102,9 +102,19 @@ def user_authorized_microphone_capture(task: str) -> bool:
     ))
 
 
+_QUOTED_LITERAL = re.compile(
+    r"""(?<!\w)'[^'\n]*'(?!\w)|"[^"\n]*"|“[^”\n]*”|‘[^’\n]*’|`[^`\n]*`"""
+)
+
+
+def instruction_text(task: str) -> str:
+    """Keep quoted arguments opaque while checking intent and permissions."""
+    return _QUOTED_LITERAL.sub("…", task or "")
+
+
 def user_authorized_scheduler_operations(task: str) -> set[str]:
     """Limit scheduler controls to operations explicit in the original request."""
-    task = task or ""
+    task = instruction_text(task)
     if READ_ONLY_REQUEST_PATTERN.search(task):
         clauses = re.split(r"\b(?:and then|then|and|but also)\b", task, maxsplit=1, flags=re.IGNORECASE)
         if len(clauses) < 2 or READ_ONLY_REQUEST_PATTERN.search(clauses[1]):
@@ -441,7 +451,7 @@ def user_authorized_desktop_control(task: str) -> bool:
 
 def user_authorized_plugin_operations(task: str) -> set[str]:
     """Return only plugin operations explicitly requested by the user."""
-    task = task or ""
+    task = instruction_text(task)
     operations: set[str] = set()
     if re.search(r"\b(?:list|show|search|discover|check|validate|diagnose)\b.{0,40}\bplugins?\b", task, re.IGNORECASE):
         operations.add("list")

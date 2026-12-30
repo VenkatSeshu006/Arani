@@ -131,6 +131,7 @@ body.compact {
 
 html {
   -webkit-text-size-adjust: 100%;
+  scrollbar-gutter: stable;
 }
 
 html,

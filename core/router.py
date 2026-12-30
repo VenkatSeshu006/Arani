@@ -7,6 +7,7 @@ fast paths for greetings, small talk, and clear social turns.
 import json
 import re
 from core.llm import AraniLLM
+from core.workflow_evidence import instruction_text
 
 
 # A correction consisting only of language names is a conversational follow-up.
@@ -158,17 +159,28 @@ _WEB_AUTOMATION_PATTERN = re.compile(
 def outer_request(text: str) -> dict | None:
     """Resolve the requested operation before looking at words in its subject."""
     request = re.sub(r"^(?:(?:hey|hi|arani|please|can you|could you|would you)[, ]+)+",
-                     "", text.strip(), flags=re.I)
+                     "", instruction_text(text).strip(), flags=re.I)
+    # A leading search prohibition constrains the following local request.
+    # Keep the original prompt intact for execution.
+    no_web = re.match(
+        r"^(?:don['\u2019]?t|do not|never)\s+(?:search|browse|use)\s+(?:the\s+)?(?:web|internet|online)"
+        r"\s*(?:[,;.!]|\b(?:but|instead)\b)\s*(?:(?:just|only|please|instead|but)\s+)*",
+        request, re.I,
+    )
+    if no_web:
+        request = request[no_web.end():]
     negated = re.match(r"^(?:don['\u2019]?t|do not|never)\s+", request, re.I)
     explanation = re.match(
         r"^(?:explain|teach me|how (?:to|do i|can i|would i|does)|"
-        r"what (?:does|would)|why (?:did|does|would))\b", request, re.I,
+        r"what (?:does|would)|why (?:did|does|would)|"
+        r"(?:what(?: is|'s|’s) (?:the )?)?difference between)\b", request, re.I,
     )
     if negated or explanation:
-        # Leave a separate positive instruction intact for the agent.
-        if re.search(r"(?:[,;.!?]|\b(?:then|also|and|instead|but))\s+(?:please\s+)?"
-                     r"(?:open|launch|install|set|remind|" + _ACTION_HINT_PATTERN.pattern + r")\b", request, re.I):
-            return None
+        # A second clause can change the intent. No single keyword in either
+        # clause should authorize an action or a public lookup.
+        if re.search(r"(?:[,;.!?]|\b(?:then|also|instead|but|and please))\s+(?:please\s+)?"
+                     r"(?:check|open|launch|install|set|remind|" + _ACTION_HINT_PATTERN.pattern + r")\b", request, re.I):
+            return {"intent": "CLARIFY", "reason": "Mixed instructions."}
         if negated:
             return {"intent": "QUESTION", "reason": "Negated instruction."}
         if not _FILE_OR_PATH_PATTERN.search(request) and not re.search(
@@ -182,7 +194,10 @@ def outer_request(text: str) -> dict | None:
     )
     if (local and re.match(r"^(?:review|inspect|check|search|find|look up|look for|show|list|read)\b", request, re.I)
             and not re.search(r"https?://|\b(?:github|online|internet|web)\b", request, re.I)):
-        return {"intent": "TASK", "feature": "coding", "reason": "Local workspace lookup."}
+        return {"intent": "TASK", "feature": "coding", "reason": "Local workspace lookup.",
+                "no_web": bool(no_web)}
+    if no_web:
+        return {"intent": "CLARIFY", "reason": "Mixed instructions."}
     return None
 
 
@@ -250,11 +265,12 @@ class AraniRouter:
             return {"intent": "CHAT", "reason": "Greeting or casual social interaction."}
 
         if route := outer_request(text):
-            return route
+            return None if route["intent"] == "CLARIFY" else route
 
         # Deterministic scheduler / reminder path -> TASK
-        if _SCHEDULER_FAST_PATTERN.search(text) or re.search(
-            r"\bwhat\b.{0,30}\b(?:scheduled\s+tasks?|reminders?|jobs?)\b", text, re.IGNORECASE
+        instruction = instruction_text(text)
+        if _SCHEDULER_FAST_PATTERN.search(instruction) or re.search(
+            r"\bwhat\b.{0,30}\b(?:scheduled\s+tasks?|reminders?|jobs?)\b", instruction, re.IGNORECASE
         ):
             return {"intent": "TASK", "feature": "scheduler", "reason": "Scheduled task or reminder request."}
 
@@ -264,7 +280,7 @@ class AraniRouter:
         # Deterministic plugin creation / installation path -> TASK
         if re.search(
             r"\b(?:create|build|make|install|uninstall|enable|disable)\b.{0,60}\b(?:plugin|github|repo|repository)\b",
-            text,
+            instruction,
             re.IGNORECASE,
         ):
             return {"intent": "TASK", "feature": "plugins", "reason": "Plugin creation or management request."}
@@ -272,7 +288,7 @@ class AraniRouter:
         # Deterministic skill creation / authoring path -> TASK
         if re.search(
             r"\b(?:create|build|make|save|learn)\b.{0,60}\bskill\b",
-            text,
+            instruction,
             re.IGNORECASE,
         ):
             return {"intent": "TASK", "feature": "skills", "reason": "Skill creation or authoring request."}
@@ -542,6 +558,8 @@ Return exactly one JSON object:
     @staticmethod
     def _fallback_classify(text: str, default_reason: str) -> dict:
         """Deterministic fallback when the classifier output is missing or invalid."""
+        if route := outer_request(text):
+            return {**route, "fallback": True}
         if _WEB_RESEARCH_FAST_PATTERN.search(text):
             return {"intent": "TASK", "feature": "web_research", "reason": "Web research request detected.", "fallback": True}
         is_self_context = bool(

@@ -1,6 +1,36 @@
 from core.router import AraniRouter
 
 
+def test_instruction_takes_priority_over_examples_and_constraints():
+    from core.pi_runtime import PiAgentRuntime
+    from core.workflow_evidence import user_authorized_plugin_operations, user_authorized_scheduler_operations
+
+    router = AraniRouter()
+    for prompt in (
+        "Write a Python script that prints 'remind me tomorrow'",
+        "Fix the bug in router.py that breaks the phrase 'create a plugin'",
+        'Write a Python script that prints "remind me tomorrow"',
+        "Fix the test in router.py for ‘create a plugin’",
+        "Don't search the web, just review the latest changes in my repo",
+        "Please don’t browse the internet; inspect this repo",
+    ):
+        route = router.match_rules(prompt)
+        assert (route["intent"], route["feature"]) == ("TASK", "coding"), prompt
+        assert PiAgentRuntime.classify_lane(prompt) == "code", prompt
+        assert not user_authorized_plugin_operations(prompt)
+        assert not user_authorized_scheduler_operations(prompt)
+
+    assert router.match_rules("What is the difference between a daily reminder and a timer?")["intent"] == "QUESTION"
+    reminder = "Remind me tomorrow to 'create a plugin'"
+    assert router.match_rules(reminder)["feature"] == "scheduler"
+    assert user_authorized_scheduler_operations(reminder) == {"create"}
+    assert not user_authorized_plugin_operations(reminder)
+    plugin = "Create a plugin called 'remind me tomorrow'"
+    assert router.match_rules(plugin)["feature"] == "plugins"
+    assert user_authorized_plugin_operations(plugin) == {"create"}
+    assert not user_authorized_scheduler_operations(plugin)
+
+
 def test_group_files_skips_inference():
     router = AraniRouter.__new__(AraniRouter)
     router.llm = None

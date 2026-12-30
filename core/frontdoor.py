@@ -1801,13 +1801,17 @@ def handle_message(
 
     evidence_request = (config.get("agent", {}).get("runtime") == "pi"
                         and re.search(r"\bcredible sources\b|\bcompare\b.*\([^)]*,[^)]*\)", clean_text, re.I))
-    if evidence_request and not web_search_fn and task_handler is None:
+    if evidence_request and not scope and not web_search_fn and task_handler is None:
         # Preserve agent evidence checks for multi-source requests on the local front door.
         return _finish(hub.handle_request(
             clean_text, mode="agent", channel=clean_channel if clean_channel != "cli" else None,
             conversation_id=f"{clean_channel}:{user_str}" if user_str else None,
             event_callback=event_callback, cancel_event=cancel_event,
         ), 7)
+    mixed = scope is not None and scope["intent"] == "CLARIFY"
+    if mixed and routing.get("feature") in {"web_research", "web_research_deep"}:
+        return _finish({"intent": "CLARIFY", "status": "needs_review",
+                        "answer": "Should I use the web for this request? I haven't searched yet."}, 6)
     web_hint = (not personal and not scope and not routing.get("feature")
                 and routing.get("intent") != "TASK" and _WEB_HINT_PATTERN.search(clean_text))
     if routing.get("feature") in {"web_research", "web_research_deep"} or web_hint:
@@ -1819,15 +1823,12 @@ def handle_message(
         return fast_search(clean_text)
 
     # Ambiguous phrasing fallback: use 0.5B JSON router before committing to Lane 7 agent loop.
-    if (
-        routing.get("intent") in {"TASK", "CLARIFY"}
-        and not personal
-        and not routing.get("feature")
-        and chat_handler is None
-        and task_handler is None
-    ):
+    if use_extractor and routing.get("intent") == "CLARIFY":
         extracted = _extract_json_intent(clean_text, hub)
-        if extracted is None and use_extractor:
+        if mixed and (not extracted or extracted["lane"] not in {"task", "chat", "busy"}):
+            return _finish({"intent": "CLARIFY", "status": "needs_review",
+                            "answer": "Which part should I act on? I haven't taken any action."}, 6)
+        if extracted is None:
             ledger = getattr(hub, "constraint_ledger", None)
             has_history = bool(ledger and ledger.conversation_history(conv_id, limit=2))
             routing = router._fallback_classify(clean_text, "Structured classification unavailable.")

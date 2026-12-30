@@ -3,7 +3,9 @@
 
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
+use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
+use std::sync::OnceLock;
 
 const WAVE_FORMAT_PCM: u16 = 1;
 const WAVE_MAPPER: u32 = u32::MAX;
@@ -58,6 +60,7 @@ struct WaveOutCapsW {
 
 #[link(name = "winmm")]
 extern "system" {
+    fn PlaySoundW(psz_sound: *const u8, hmod: *mut c_void, fdw_sound: u32) -> i32;
     fn waveInGetNumDevs() -> u32;
     fn waveInGetDevCapsW(dev_id: usize, caps: *mut WaveInCapsW, size: u32) -> u32;
     fn waveOutGetNumDevs() -> u32;
@@ -222,9 +225,129 @@ pub fn device_report(input_idx: usize, output_idx: usize, echo_guard: bool) -> S
     lines.join("\n")
 }
 
+#[derive(Clone, Copy)]
+pub enum Cue {
+    Boot,
+    Click,
+    Start,
+    Done,
+    Alert,
+}
+
+/// Build an in-memory 22.05 kHz mono 16-bit WAV chime with soft fade-in/fade-out.
+pub fn wav_tone(notes: &[(f32, u32)], amp: f32) -> Vec<u8> {
+    let rate = 22050u32;
+    let mut pcm = Vec::<u8>::new();
+    for &(freq, ms) in notes {
+        let count = (rate * ms / 1000).max(1) as usize;
+        let fade = (count / 6).max(1);
+        for i in 0..count {
+            let env = if i < fade {
+                i as f32 / fade as f32
+            } else if i + fade >= count {
+                (count - 1 - i) as f32 / fade as f32
+            } else {
+                1.0
+            };
+            let t = i as f32 / rate as f32;
+            let sample = (std::f32::consts::TAU * freq * t).sin() * env * amp.clamp(0.0, 0.5);
+            let s = (sample * 32767.0).round() as i16;
+            pcm.extend_from_slice(&s.to_le_bytes());
+        }
+    }
+    let data_len = pcm.len() as u32;
+    let mut wav = Vec::with_capacity(44 + pcm.len());
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+    wav.extend_from_slice(&rate.to_le_bytes());
+    wav.extend_from_slice(&(rate * 2).to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_len.to_le_bytes());
+    wav.extend_from_slice(&pcm);
+    wav
+}
+
+fn preference_path() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Arani").join("hud-sound.txt"))
+}
+
+fn read_sound(path: &Path) -> bool {
+    !matches!(std::fs::read_to_string(path), Ok(value) if value.trim() == "off")
+}
+
+pub fn sound_enabled() -> bool {
+    preference_path().is_none_or(|path| read_sound(&path))
+}
+
+pub fn save_sound(enabled: bool) -> std::io::Result<()> {
+    let path = preference_path().ok_or_else(|| std::io::Error::other("LOCALAPPDATA unavailable"))?;
+    write_sound(&path, enabled)
+}
+
+fn write_sound(path: &Path, enabled: bool) -> std::io::Result<()> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    std::fs::write(path, if enabled { "on" } else { "off" })
+}
+
+fn cue_bytes(kind: Cue) -> &'static [u8] {
+    // SND_ASYNC requires the WAV buffer to outlive playback, including overlapping clicks.
+    static WAVES: [OnceLock<Vec<u8>>; 5] = [const { OnceLock::new() }; 5];
+    let (notes, amp): (&[(f32, u32)], f32) = match kind {
+        Cue::Boot => (&[(440.0, 70), (660.0, 110)], 0.14),
+        Cue::Click => (&[(1180.0, 20)], 0.08),
+        Cue::Start => (&[(520.0, 45), (720.0, 65)], 0.12),
+        Cue::Done => (&[(660.0, 50), (880.0, 95)], 0.13),
+        Cue::Alert => (&[(420.0, 75), (340.0, 90)], 0.15),
+    };
+    WAVES[kind as usize].get_or_init(|| wav_tone(notes, amp))
+}
+
+pub fn play_cue(kind: Cue, enabled: bool) {
+    if enabled {
+        // SND_MEMORY | SND_NODEFAULT | SND_ASYNC
+        unsafe { PlaySoundW(cue_bytes(kind).as_ptr(), null_mut(), 0x0007); }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sound_preference_round_trips_without_changing_user_settings() {
+        let path = std::env::temp_dir().join(format!("arani-sfx-test-{}.txt", std::process::id()));
+        assert!(read_sound(&path));
+        write_sound(&path, false).unwrap();
+        assert!(!read_sound(&path));
+        write_sound(&path, true).unwrap();
+        assert!(read_sound(&path));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn repeated_cues_reuse_static_wav_storage() {
+        for cue in [Cue::Boot, Cue::Click, Cue::Start, Cue::Done, Cue::Alert] {
+            let wav = cue_bytes(cue);
+            assert_eq!(&wav[..4], b"RIFF");
+            assert!(std::ptr::eq(wav, cue_bytes(cue)));
+        }
+    }
+
+    #[test]
+    fn wav_tone_produces_valid_header_and_samples() {
+        let wav = wav_tone(&[(440.0, 50), (880.0, 50)], 0.12);
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+        assert!(wav.len() > 44);
+    }
 
     #[test]
     fn rms_level_scales_silence_and_loud_signal() {

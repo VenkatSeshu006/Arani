@@ -336,8 +336,12 @@ class PiAgentRuntime:
             _SEARCH_REQUEST_PATTERN,
             _WEB_RESEARCH_FAST_PATTERN,
             _WORKSPACE_CODING_TASK_PATTERN,
+            outer_request,
         )
+        from core.workflow_evidence import instruction_text
         text = str(task or "").strip()
+        if (outer_request(text) or {}).get("no_web"):
+            return "code"
         if re.match(r"(?:create (?:a )?workflow|set up task:|process \d+ (?:text )?files|monitor \S+ for errors|scan \S+ for errors)", text, re.I):
             return "automation"
         if re.match(r"(?:generate|write|create) (?:an? )?(?:[\w.-]+/)*readme\b", text, re.I):
@@ -348,7 +352,7 @@ class PiAgentRuntime:
             return "analysis"
         if re.search(r"\b(?:build|create|fix|implement|debug)\b.*\b(?:website|web app(?:lication)?|code)\b", text, re.I):
             return "code"
-        if re.search(r"\b(?:schedule a reminder|remind me)\b", text, re.I):
+        if re.search(r"\b(?:schedule a reminder|remind me)\b", instruction_text(text), re.I):
             return "automation"
         if _FILE_TASK_RE.search(text):
             return "files"
@@ -533,6 +537,9 @@ class PiAgentRuntime:
         }
         _web_re = r"\b(?:weather|forecast|temperature|rain|news|price|cheapest|compare|search|lookup|trending|today|latest|popular|recent|top\s+\d+|right\s+now|current|online|web|internet)\b"
         _web_tools = {"web_search", "search_news", "fetch_webpage"}
+        from core.router import outer_request
+        no_web = (outer_request(task) or {}).get("no_web")
+        excluded = _web_tools | {"research_topic", "research_topic_ai"} if no_web else set()
         from core.tool_relevance import preferred_tools
         preferred = preferred_tools(task) if not restricted else set()
         if not restricted and wanted is not None:
@@ -571,7 +578,7 @@ class PiAgentRuntime:
                 wanted |= {"manage_scheduled_task", "admin_track", "canvas_render", "higgsfield_catalog", "higgsfield_studio", "extract_image_text"}
             if re.search(r"\b(?:skill|skills|lesson|lessons)\b", task, re.I):
                 wanted |= {"manage_skills", "manage_workflow_lessons"}
-            if re.search(_web_re, task, re.I):
+            if not no_web and re.search(_web_re, task, re.I):
                 wanted |= _web_tools | {"calculate"}
             if re.search(r"\b(?:audit|evidence|ledger|verify\s+quotes?|fact[- ]?check|citation|confidential|privileged|contract)\b", task, re.I):
                 wanted |= {"evidence_ledger", "read_file", "extract_pdf_text", "extract_docx_text"}
@@ -587,6 +594,8 @@ class PiAgentRuntime:
         allowed_tools = [
             t for t in all_tools
             if self._is_tool_allowed(str(t.get("name", "")), restricted)
+            and t["name"] not in excluded
+            and (t["name"] != "manage_scheduled_task" or schedule_ops)
             and (t["name"] != "manage_capabilities" or capability_ops)
             and (t["name"] != "manage_plugins" or plugin_ops)
             and (wanted is None or str(t.get("name", "")) in wanted)

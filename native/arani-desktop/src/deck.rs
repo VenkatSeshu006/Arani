@@ -234,7 +234,7 @@ impl Deck {
             null_mut(),
             null(),
         );
-        for id in 34..=43 {
+        for id in 34..=44 {
             create(id, "", BS_OWNERDRAW as _);
         }
         Self {
@@ -303,7 +303,7 @@ impl Deck {
                     } else {
                         CreateRectRgn(c.x((325 - x).max(0)), 0, c.x((950 - x).clamp(0, w)), c.y(h))
                     };
-                    if SetWindowRgn(child, region, 0) == 0 && !region.is_null() {
+                    if SetWindowRgn(child, region, 1) == 0 && !region.is_null() {
                         DeleteObject(region);
                     }
                 }
@@ -339,6 +339,7 @@ impl Deck {
         let media = a.media.is_some();
         let edit = matches!(self.page, 10 | 11 | 13 | 15 | 17);
         place(30, x + 470, 96, 119, 32, open);
+        place(44, x + 338, 96, 120, 32, self.page == 18);
         place(
             31,
             x,
@@ -479,7 +480,12 @@ impl Deck {
             a.slide = a.slide * 2 / 3;
             if a.slide.abs() < 5 {
                 a.slide = 0;
-                SetTimer(self.hwnd, 1, 100, None);
+                RedrawWindow(
+                    self.hwnd,
+                    null(),
+                    null_mut(),
+                    RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW,
+                );
             }
         }
         self.position(a)
@@ -505,11 +511,11 @@ impl Deck {
         a.slide = if n == 0 {
             0
         } else if matches!(n, 17 | 18) {
-            535
+            28
         } else {
-            -72
+            -28
         };
-        SetTimer(self.hwnd, 1, if n == 0 { 100 } else { 22 }, None);
+        SetTimer(self.hwnd, 1, if n == 0 { 95 } else { 22 }, None);
         set(self.item(32), "");
         self.body("");
         match n {
@@ -595,6 +601,7 @@ impl Deck {
                 self.body("WINDOWS SETTINGS\n\nEnter a number from 0 to 100 for volume or brightness. For wallpaper, enter an image path relative to your Desktop.\n\nPreview lists the Desktop files that Organize would move. Undo reverses one journaled change at a time.")
             }
             18 => {
+                self.sound_label(a.sfx);
                 self.buttons(&[
                     "SWITCH HUD",
                     "FULLSCREEN",
@@ -615,10 +622,15 @@ impl Deck {
             }
         }
         self.position(a);
+        RedrawWindow(
+            self.hwnd,
+            null(),
+            null_mut(),
+            RDW_INVALIDATE | RDW_ALLCHILDREN,
+        );
         if matches!(n, 11 | 13 | 15 | 17) {
             SetFocus(self.item(32));
         }
-        InvalidateRect(self.hwnd, null(), 0);
     }
     unsafe fn model_buttons(&mut self) {
         self.buttons(&[
@@ -656,6 +668,10 @@ impl Deck {
         self.position(a);
     }
 
+    unsafe fn sound_label(&self, enabled: bool) {
+        set(self.item(44), if enabled { "SFX: ON" } else { "SFX: OFF" });
+    }
+
     pub unsafe fn click(&mut self, id: usize, a: &mut App, tx: &Sender<Command>) {
         match id {
             7 => {
@@ -677,20 +693,28 @@ impl Deck {
                     let mut buf = [0; 128];
                     let n = GetWindowTextW(target, buf.as_mut_ptr(), 128);
                     if n == 0 || String::from_utf16_lossy(&buf[..n as usize]) != *title {
-                        log(self.item(1), "Window changed. Select it again.");
+                        a.chat.notice("Window changed. Select it again.");
                         return;
                     }
                     if IsIconic(target) != 0 {
                         ShowWindow(target, SW_RESTORE);
                     }
                     if SetForegroundWindow(target) == 0 {
-                        log(self.item(1), "Windows refused the focus request.")
+                        a.chat.notice("Windows refused the focus request.")
                     }
                 }
                 return;
             }
             30 => {
                 self.open(0, a);
+                return;
+            }
+            44 if self.page == 18 => {
+                a.sfx = !a.sfx;
+                self.sound_label(a.sfx);
+                if let Err(err) = audio::save_sound(a.sfx) {
+                    a.chat.notice(format!("Sound changed for this session only. Could not save preference: {err}"));
+                }
                 return;
             }
             34..=43 if id - 34 < self.buttons.len() => {}
@@ -763,7 +787,7 @@ impl Deck {
                         )
                     }
                     _ => {
-                        log(self.item(1),"Check the selected task status. Steer needs instructions entered below a running task. Resume requires a saved checkpoint.");
+                        a.chat.notice("Check the selected task status. Steer needs instructions entered below a running task. Resume requires a saved checkpoint.");
                         return;
                     }
                 };
@@ -990,7 +1014,7 @@ impl Deck {
                     }
                 } else if let Some(m) = &a.media {
                     if let Err(e) = m.control(i) {
-                        log(self.item(1), &e.to_string());
+                        a.chat.notice(e.to_string());
                     }
                 }
             }
